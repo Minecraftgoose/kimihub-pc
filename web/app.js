@@ -140,7 +140,6 @@ const S = {
   block: [],        // 本地屏蔽名单
   route: null,
   lists: {},
-  userPage: null,   // 个人主页 DOM 缓存 {id, html}，返回时直接还原
   cmtIndex: {},     // commentId -> {userId, name}
 };
 
@@ -839,7 +838,7 @@ function tileCover(p, text) {
       ${inner}${badgeHtml}</div>`;
 }
 
-function tileHtml(p) {
+function tileHtml(p, showRaw) {
   const name = p.authorName || "匿名";
   const text = tileText(p);
   return `<div class="card tile" data-id="${esc(p.id)}" data-uid="${esc(p.authorId)}"
@@ -855,6 +854,7 @@ function tileHtml(p) {
         ${text.excerpt ? `<div class="t-excerpt">${esc(text.excerpt)}</div>` : ""}
       </div>
     </div>
+    ${showRaw ? `<div class="t-raw">${rawBlock(p.raw, "原始 JSON")}</div>` : ""}
   </div>`;
 }
 
@@ -921,7 +921,8 @@ function wallPlace(box, newNodes, mode) {
     let k = 0;
     for (let i = 1; i < heights.length; i++) if (heights[i] < heights[k]) k = i;
     cols[k].appendChild(el);
-    heights[k] += colW / ar + 86 + WALL_GAP;   // 封面高 + 底部信息区 + 间距
+    // 封面高 + 底部信息区 +（相似动态卡里的 JSON 折叠条）+ 间距
+    heights[k] += colW / ar + 86 + (el.querySelector(".t-raw") ? 22 : 0) + WALL_GAP;
   }
 }
 
@@ -1166,7 +1167,7 @@ async function viewSearch() {
     }
   } catch (e) { /* 热搜拿不到就算了 */ }
 
-  if (q) renderSearchResult(q);
+  if (q) await renderSearchResult(q);
 }
 
 function searchKey(q) { return "search_" + searchTab + "_" + q; }
@@ -1367,21 +1368,44 @@ async function fillNotifNames() {
 // ══════════════════════════════════════════
 //  视图：用户主页（含我的主页）
 // ══════════════════════════════════════════
+// 已取过完整资料的用户。不能只看 S.userCache：通知页也会往里写简略资料
+const USER_FULL = Object.create(null);
+
+async function resolveUser(id) {
+  if (USER_FULL[id] && S.userCache[id]) return S.userCache[id];
+  let u;
+  const mine = myId();
+  if (mine && id === mine) {
+    const me = S.me || (S.me = await read("moment.v1.UserService/GetMe", { view: E.VIEW_FULL }));
+    u = parseUser(me); u.isMe = true;
+  } else {
+    const d = await read("moment.v1.UserService/GetUserProfile", { userId: id });
+    u = parseUser(d);
+  }
+  S.userCache[id] = u;
+  USER_FULL[id] = true;
+  return u;
+}
+
+function userMomentsFetcher(id) {
+  return async (token) => {
+    const body = { pageSize: 20, category: E.FEED_USER_PUBLISH, userId: id };
+    if (token) body[PT] = token;
+    const d = await read("moment.v1.FeedService/ListFeeds", body);
+    const items = pickList(d, "moment.v1.FeedService/ListFeeds")
+      .map(f => (f && f.moment) || f)
+      .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
+    items.forEach(x => { if (x.id) S.cache[x.id] = x; });
+    return { items, token: d[NPT] || "" };
+  };
+}
+
 async function viewUser(id) {
-  $("#view").innerHTML = skel(3);
+  // 资料已缓存时不闪骨架；返回重绘走这条快速路径
+  if (!USER_FULL[id]) $("#view").innerHTML = skel(3);
   let u = null;
   try {
-    const mine = myId();
-    if (mine && id === mine) {
-      const me = S.me || (S.me = await read("moment.v1.UserService/GetMe", { view: E.VIEW_FULL }));
-      u = parseUser(me); u.isMe = true;
-    } else if (S.userCache[id] && S.userCache[id].hasStat) {
-      u = S.userCache[id];
-    } else {
-      const d = await read("moment.v1.UserService/GetUserProfile", { userId: id });
-      u = parseUser(d);
-      S.userCache[id] = u;
-    }
+    u = await resolveUser(id);
   } catch (e) {
     $("#view").innerHTML = `<div class="err">加载主页失败：${esc(e.message)}</div>`;
     return;
@@ -1419,7 +1443,7 @@ async function viewUser(id) {
     </div>
     <div class="p-ops">${ops}</div>
     <div class="sec-hd">TA 的动态</div>
-    <div id="uMoments">${skel(2)}</div>`;
+    <div id="uMoments"></div>`;
 
   if ($("#btnFollow")) {
     $("#btnFollow").onclick = async () => {
@@ -1475,35 +1499,23 @@ async function viewUser(id) {
   }
 
   // TA 的动态（接滚动续加载，key 用 uMoments_<uid>）
-  await loadPage("uMoments_" + u.id, async (token) => {
-    const body = { pageSize: 20, category: E.FEED_USER_PUBLISH, userId: u.id };
-    if (token) body[PT] = token;
-    const d = await read("moment.v1.FeedService/ListFeeds", body);
-    const items = pickList(d, "moment.v1.FeedService/ListFeeds")
-      .map(f => (f && f.moment) || f)
-      .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
-    items.forEach(x => { if (x.id) S.cache[x.id] = x; });
-    return { items, token: d[NPT] || "" };
-  }, feedRenderer(), { empty: "还没有发过动态", skel: 2, container: "#uMoments" });
-
-  // 缓存整页 DOM（不含滚动位置），返回时直接还原，不重新请求
-  S.userPage = { id: u.id, html: $("#view").innerHTML };
+  // 关键：返回时重新生成一份干净的 DOM 再绑定事件。
+  // 若把 innerHTML 字符串缓存起来还原，元素上的 data-bound / data-b 标记还在，
+  // 但 onclick 是 JS 属性、不会序列化，bindDynamic() 会全部跳过 → 卡片点了没反应。
+  const key = "uMoments_" + u.id;
+  const st = listState(key);
+  if (st.loaded) {
+    renderItems(st.items, feedRenderer(), "还没有发过动态", "#uMoments");
+  } else {
+    await loadPage(key, userMomentsFetcher(u.id), feedRenderer(),
+      { empty: "还没有发过动态", skel: 2, container: "#uMoments" });
+  }
 }
 
 // 个人主页动态滚动续加载
 async function viewUserAppend(id) {
-  await loadPage("uMoments_" + id, async (token) => {
-    const body = { pageSize: 20, category: E.FEED_USER_PUBLISH, userId: id };
-    if (token) body[PT] = token;
-    const d = await read("moment.v1.FeedService/ListFeeds", body);
-    const items = pickList(d, "moment.v1.FeedService/ListFeeds")
-      .map(f => (f && f.moment) || f)
-      .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
-    items.forEach(x => { if (x.id) S.cache[x.id] = x; });
-    return { items, token: d[NPT] || "" };
-  }, feedRenderer(), { append: true, container: "#uMoments" });
-  // 追加后同步缓存，返回时能看到已加载的全部
-  if (S.userPage && S.userPage.id === id) S.userPage.html = $("#view").innerHTML;
+  await loadPage("uMoments_" + id, userMomentsFetcher(id), feedRenderer(),
+    { append: true, container: "#uMoments" });
 }
 
 let followsTab = "followings";
@@ -1829,11 +1841,17 @@ async function loadSimilar(id) {
     const items = pickList(d, "moment.v1.MomentService/ListSimilarMoments")
       .map(parseMoment).filter(x => x.id);
     items.forEach(x => { S.cache[x.id] = x; });
-    box.innerHTML = items.length ? items.map(p => cardHtml(p, true)).join("")
-      : `<div class="empty" style="padding:14px 0">没有相似推荐</div>`;
+    wallReset(box);
+    if (!items.length) {
+      box.innerHTML = `<div class="empty" style="padding:14px 0">没有相似推荐</div>`;
+      return;
+    }
+    // 与信息流同款瀑布小卡片：#simList 自己成墙，不影响详情页主体宽度
+    wallRender(box, items.map(p => tileHtml(p, true)).join(""), false);
     bindDynamic();
     bindRawToggle();
   } catch (e) {
+    wallReset(box);
     box.innerHTML = `<div class="empty" style="padding:14px 0">—</div>`;
   }
 }
@@ -2729,6 +2747,29 @@ function syncTab(view) {
   $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === v));
 }
 
+// 列表滚动位置存在哪个 state 上：路由 key 未必等于列表 key
+function scrollKeyOf(r) {
+  if (!r) return "";
+  if (r.view === "user") return "uMoments_" + r.id;
+  if (r.view === "search") return searchKey(r.q || "");
+  return r.key;
+}
+
+// 返回列表页时恢复浏览位置。
+// 刚写入 innerHTML / 图片懒加载时页面高度还会长，单帧 scrollTo 会被浏览器
+// 钳制到当时的最大滚动值，之后不会自动补 → 表现为"直接回到顶部"。
+// 所以连滚几帧，直到位置到位或重试耗尽。
+function restoreScroll(key) {
+  const st = key ? S.lists[key] : null;
+  const y = st && Number.isFinite(st.scroll) && st.scroll > 0 ? st.scroll : 0;
+  let tries = 0;
+  const apply = () => {
+    window.scrollTo(0, y);
+    if (++tries < 12 && Math.abs(window.scrollY - y) > 1) requestAnimationFrame(apply);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(apply));
+}
+
 async function router() {
   const r = parseHash();
   const prev = S.route;
@@ -2742,33 +2783,26 @@ async function router() {
   }
 
   if (prev && prev.key !== r.key) {
-    // 个人主页的滚动位置记在 uMoments_<uid> 上（路由 key 是 user_<id>）
-    const pk = (prev.view === "user") ? "uMoments_" + prev.id : prev.key;
-    if (S.lists[pk]) S.lists[pk].scroll = window.scrollY;
+    // 在 DOM 被换掉之前记下离开位置；user/search 的列表 key 与路由 key 不同
+    listState(scrollKeyOf(prev)).scroll = window.scrollY;
   }
 
   syncTab(r.view);
 
-  const restore = () => {
-    const st = S.lists[r.key];
-    if (st && st.scroll) requestAnimationFrame(() => window.scrollTo(0, st.scroll));
-    else window.scrollTo(0, 0);
-  };
-
   try {
     if (r.view === "feed" || r.view === "mine") {
       const st = listState(r.key);
-      if (st.loaded && st.items.length) {
-        renderItems(st.items, feedRenderer(), "没有内容");
-        restore();
-      } else await viewFeed(r.view);
+      if (st.loaded) renderItems(st.items, feedRenderer(), "没有内容");
+      else await viewFeed(r.view);
+      restoreScroll(scrollKeyOf(r));
       return;
     }
-    if (r.view === "search") { await viewSearch(); return; }
+    if (r.view === "search") { await viewSearch(); restoreScroll(scrollKeyOf(r)); return; }
     if (r.view === "notify") {
       const st = listState("notify");
-      if (st.loaded && st.items.length) { renderItems(st.items, notifHtml, "还没有通知"); restore(); }
+      if (st.loaded) renderItems(st.items, notifHtml, "还没有通知");
       else await viewNotify();
+      restoreScroll(scrollKeyOf(r));
       return;
     }
     if (r.view === "me") {
@@ -2785,21 +2819,13 @@ async function router() {
     if (r.view === "settings") { await viewSettings(); window.scrollTo(0, 0); return; }
     if (r.view === "moment") { await viewMoment(r.id); window.scrollTo(0, 0); return; }
     if (r.view === "user") {
-      // 已完整渲染过同一人的主页 → 直接还原 DOM + 滚动位置，不重复请求
-      // （重复请求会触发新一轮分页，既慢又容易错位）
-      const pg = S.userPage;
-      if (pg && pg.id === r.id && pg.html) {
-        $("#view").innerHTML = pg.html;
-        bindDynamic(); bindRawToggle();
-        const st = S.lists["uMoments_" + r.id];
-        if (st && st.scroll) requestAnimationFrame(() => window.scrollTo(0, st.scroll));
-        else window.scrollTo(0, 0);
-        return;
-      }
-      await viewUser(r.id); window.scrollTo(0, 0); return;
+      // 每次都重新生成 DOM 并重新绑定（缓存的是数据，不是 innerHTML 字符串）
+      await viewUser(r.id);
+      restoreScroll(scrollKeyOf(r));
+      return;
     }
-    if (r.view === "follows") { await viewFollows(r.id); window.scrollTo(0, 0); return; }
-    if (r.view === "hashtag") { await viewHashtag(r.id); window.scrollTo(0, 0); return; }
+    if (r.view === "follows") { await viewFollows(r.id); restoreScroll(scrollKeyOf(r)); return; }
+    if (r.view === "hashtag") { await viewHashtag(r.id); restoreScroll(scrollKeyOf(r)); return; }
   } catch (e) {
     $("#view").innerHTML = `<div class="err">页面出错：${esc(e.message)}</div>`;
   }
@@ -2924,6 +2950,10 @@ async function checkGate() {
 }
 
 (async function init() {
+  // hash 导航的滚动位置由我们自己管，关掉浏览器的自动恢复，
+  // 否则 history.back() 时它会先滚一次，和 restoreScroll 互相打架
+  try { history.scrollRestoration = "manual"; } catch (e) { /* 忽略 */ }
+
   // 主题优先初始化，未登录也能切换
   initTheme();
 

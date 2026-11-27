@@ -830,6 +830,10 @@ pre.raw{
   margin-top:3px;font-size:11.5px;line-height:1.55;color:var(--sub);word-break:break-word;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
+/* 详情页「相似动态」小卡片里的原始 JSON：压小，别把窄列撑爆 */
+.t-raw{padding:0 10px 9px}
+.t-raw .raw-toggle{margin-top:0;font-size:10.5px}
+.t-raw pre.raw{max-height:180px;font-size:10px;padding:7px;margin-top:5px}
 
 @media(max-width:520px){
   .tile-wall{gap:9px}
