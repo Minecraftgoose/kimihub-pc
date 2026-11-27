@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#ffffff">
 <title>Kimi 社区（本地）</title>
 <script>
 /* 尽早定主题，避免白屏闪烁 */
@@ -17,46 +18,47 @@
   } catch (e) {}
 })();
 </script>
-<link rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.2/css/all.min.css">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="vendor/softicons/softicons.min.css">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
+<!-- 顶栏只留品牌与登录状态，导航已移到底部悬浮栏 -->
 <header id="top">
   <div class="logo"><a href="#/feed">Kimi <span>社区</span></a></div>
-  <nav id="nav">
-    <a class="tab" href="#/feed"    data-tab="feed">推荐</a>
-    <a class="tab" href="#/mine"    data-tab="mine">关注流</a>
-    <a class="tab" href="#/search"  data-tab="search">搜索</a>
-    <a class="tab" href="#/notify"  data-tab="notify">通知</a>
-    <a class="tab" href="#/me"      data-tab="me">我</a>
-  </nav>
-  <div class="right">
-    <span id="status" title="登录状态">…</span>
-    <a class="tab compose" href="#/compose" title="发动态">
-      <i class="fa-solid fa-pen-to-square"></i>
-    </a>
-    <button id="btnTheme" title="切换深色">
-      <i class="fa-solid fa-moon"></i>
-    </button>
-    <button id="btnRefresh" title="重新加载">
-      <i class="fa-solid fa-rotate-right"></i>
-    </button>
-  </div>
+  <span id="status" title="登录状态">…</span>
 </header>
 
 <div id="gate" class="hidden">
   <div class="gate-box">
-    <h2><i class="fa-solid fa-shield-halved"></i> 先登录一下</h2>
+    <h2><i class="si si-shield-half"></i> 先登录一下</h2>
     <div id="gateStep"></div>
   </div>
 </div>
 
 <main id="view"></main>
 
+<!-- 底部悬浮胶囊 tab 栏：窄屏只图标，宽屏图标在上文字在下 -->
+<nav id="tabbar" aria-label="主导航">
+  <a class="tab" href="#/feed"   data-tab="feed"><i class="si si-home"></i><span class="t-label">推荐</span></a>
+  <a class="tab" href="#/mine"   data-tab="mine"><i class="si si-heart"></i><span class="t-label">关注</span></a>
+  <a class="tab" href="#/search" data-tab="search"><i class="si si-search"></i><span class="t-label">搜索</span></a>
+  <a class="tab" href="#/notify" data-tab="notify"><i class="si si-bell"></i><span class="t-label">通知</span></a>
+  <a class="tab" href="#/me"     data-tab="me"><i class="si si-user"></i><span class="t-label">我</span></a>
+</nav>
+
+<!-- 右下角悬浮球：发新帖在上，深浅色切换在下 -->
+<div id="fabs">
+  <a id="fabCompose" class="fab" href="#/compose" title="发新帖" aria-label="发新帖">
+    <i class="si si-square-pen"></i>
+  </a>
+  <button id="btnTheme" class="fab" title="切换深色" aria-label="切换深色">
+    <i class="si si-moon"></i>
+  </button>
+</div>
+
 <div id="toast"></div>
 
-<script src="app.js?v=5"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

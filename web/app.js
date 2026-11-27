@@ -16,7 +16,7 @@
  *   Hashtag / Notification / Favorite / Follow / Mute / Complaint / Config
  *
  * 本次改动：
- *   · 全站 emoji 图标 → Font Awesome 6
+ *   · 全站图标 → Softicons 图标字体
  *   · 新增浅色 / 深色主题切换（localStorage + 跟随系统）
  */
 
@@ -141,7 +141,11 @@ const S = {
   route: null,
   lists: {},
   userPage: null,   // 个人主页 DOM 缓存 {id, html}，返回时直接还原
+  cmtIndex: {},     // commentId -> {userId, name}
 };
+
+// 列表统一使用小红书式多排错开小卡片（不再提供切回单列大卡片的入口）
+function feedRenderer() { return tileHtml; }
 
 function listState(key) {
   if (!S.lists[key]) {
@@ -192,8 +196,8 @@ function applyTheme(t) {
   const b = document.getElementById("btnTheme");
   if (b) {
     b.innerHTML = dark
-      ? '<i class="fa-solid fa-sun"></i>'
-      : '<i class="fa-solid fa-moon"></i>';
+      ? '<i class="si si-sun"></i>'
+      : '<i class="si si-moon"></i>';
     b.title = dark ? "切换到浅色" : "切换到深色";
     b.setAttribute("aria-label", b.title);
   }
@@ -311,25 +315,25 @@ function num(n) {
   return String(n);
 }
 
-// ── 图标小工具（Font Awesome） ──
+// ── 图标小工具（Softicons） ──
 const ICON = {
-  like:  '<i class="fa-solid fa-thumbs-up"></i>',
-  cmt:   '<i class="fa-regular fa-comment"></i>',
-  star:  '<i class="fa-solid fa-star"></i>',
-  more:  '<i class="fa-solid fa-ellipsis"></i>',
-  trash: '<i class="fa-solid fa-trash-can"></i>',
-  close: '<i class="fa-solid fa-xmark"></i>',
-  plus:  '<i class="fa-solid fa-plus"></i>',
-  caretR:'<i class="fa-solid fa-caret-right"></i>',
-  caretD:'<i class="fa-solid fa-caret-down"></i>',
-  prev:  '<i class="fa-solid fa-chevron-left"></i>',
-  next:  '<i class="fa-solid fa-chevron-right"></i>',
-  reload:'<i class="fa-solid fa-rotate-right"></i>',
-  up:    '<i class="fa-solid fa-chevron-up"></i>',
-  down:  '<i class="fa-solid fa-chevron-down"></i>',
-  fire:  '<i class="fa-solid fa-fire"></i>',
-  spark: '<i class="fa-solid fa-wand-magic-sparkles"></i>',
-  ext:   '<i class="fa-solid fa-arrow-up-right-from-square"></i>',
+  like:  '<i class="si si-thumbs-up"></i>',
+  cmt:   '<i class="si si-message-circle"></i>',
+  star:  '<i class="si si-star"></i>',
+  more:  '<i class="si si-more-horizontal"></i>',
+  trash: '<i class="si si-trash"></i>',
+  close: '<i class="si si-x"></i>',
+  plus:  '<i class="si si-plus"></i>',
+  caretR:'<i class="si si-chevron-right"></i>',
+  caretD:'<i class="si si-chevron-down"></i>',
+  prev:  '<i class="si si-chevron-left"></i>',
+  next:  '<i class="si si-chevron-right"></i>',
+  reload:'<i class="si si-rotate-cw"></i>',
+  up:    '<i class="si si-chevron-up"></i>',
+  down:  '<i class="si si-chevron-down"></i>',
+  fire:  '<i class="si si-flame"></i>',
+  spark: '<i class="si si-sparkles"></i>',
+  ext:   '<i class="si si-external-link"></i>',
 };
 
 // ══════════════════════════════════════════
@@ -554,6 +558,7 @@ function parseComment(raw) {
     sub: Array.isArray(c.subComments) ? c.subComments : [],
     subToken: c.subCommentPageToken || "",
     subIsLast: !!c.subCommentIsLastPage,
+    replyTo: cmtReplyTo(c),
     mine: !!myId() && (base.userId || author.userId) === myId(),
     raw: c,
   };
@@ -563,22 +568,28 @@ function parseUser(raw) {
   const wrap = raw && typeof raw === "object" ? raw : {};
   const info = wrap.userInfo || wrap.user || {};
   const base = wrap.userBase || info.userBase || info.base || wrap.base || {};
-  const stat = wrap.userStat || info.userStat || wrap.stat || {};
+  const stat = wrap.userStat || info.userStat || wrap.stat || null;
+  const s = stat || {};
   const rel = wrap.interactionStatus || wrap.relationStatus
     || info.interactionStatus || info.relationStatus || {};
+  // 实测 NOT_FOLLOWING 字面含 FOLLOWING，只能整体比对枚举
+  const fs = rel.followStatus || "";
   return {
     id: base.userId || "",
     name: base.name || "",
     bio: base.bio || "",
     avatar: (base.avatarImage && (base.avatarImage.url || base.avatarImage.thumbnailUrl)) || "",
-    follower: stat.followerNum ?? stat.followerCount ?? 0,
-    following: stat.followingNum ?? stat.followingCount ?? 0,
-    momentCount: stat.momentNum ?? stat.momentCount ?? 0,
-    liked: stat.momentLikesNum ?? 0,
-    isFollowing: /FOLLOWING|MUTUAL/.test(rel.followStatus || "") || !!rel.isFollowing,
-    isMutual: rel.followStatus === E.FS_MUTUAL || !!rel.isMutualFollowing,
-    isFollowedBy: rel.followStatus === E.FS_FOLLOWED || !!rel.isFollowedBy,
-    isBlocked: rel.blockStatus === E.BLOCKED || !!rel.isBlocked,
+    follower: s.followerNum ?? s.followerCount ?? 0,
+    following: s.followingNum ?? s.followingCount ?? 0,
+    momentCount: s.momentNum ?? s.momentCount ?? 0,
+    liked: s.momentLikesNum ?? 0,
+    hasStat: !!stat,
+    followStatus: fs,
+    isFollowing: fs === E.FS_FOLLOWING || fs === E.FS_MUTUAL || rel.isFollowing === true,
+    isMutual: fs === E.FS_MUTUAL || rel.isMutualFollowing === true,
+    isFollowedBy: fs === E.FS_FOLLOWED || fs === E.FS_MUTUAL || rel.isFollowedBy === true,
+    isBlocked: rel.blockStatus === E.BLOCKED || rel.isBlocked === true,
+    deleted: wrap.isDeleted === true,
     isMe: false,
     raw: wrap,
   };
@@ -772,16 +783,164 @@ function cardHtml(p, showRaw) {
   </div>`;
 }
 
+// ══════════════════════════════════════════
+//  瀑布流小卡片（图片在上 / 左下头像 / 右下标题+摘要）
+// ══════════════════════════════════════════
+function tilePlain(p) {
+  let s = "";
+  if (p && p.excerpt) s = p.excerpt;
+  else if (p && p.segments && p.segments.length) {
+    s = p.segments.map(x => splitMarkdownHtml(x && x.text).plain).join(" ").trim();
+  }
+  return String(s || "").replace(/\s+/g, " ").trim();
+}
+
+function tileCut(s, n) {
+  s = String(s || "");
+  return s.length > n ? s.slice(0, n) + "…" : s;
+}
+
+// 右下角：标题（有标题用标题，没有就截正文开头）+ 正文后续一小段
+function tileText(p) {
+  const plain = tilePlain(p);
+  const t = String((p && p.title) || "").replace(/\s+/g, " ").trim();
+  let title, rest;
+  if (t) {
+    title = tileCut(t, 30);
+    rest = plain;
+  } else {
+    // 没有独立标题时，开头 18 字当标题，后面的继续当摘要，避免两段都空
+    title = tileCut(plain, 18) || "无标题";
+    rest = plain.slice(18).trim();
+  }
+  return { title, excerpt: tileCut(rest, 52), full: plain };
+}
+
+function tileCover(p, text) {
+  const im = (p.images && p.images.length && p.images[0]) || null;
+  const src = im ? (im.thumb || im.full) : (p.cover || "");
+  const cnt = p.images ? p.images.length : 0;
+  // 竖版封面；有原图尺寸时按真实比例（限幅），高度自然参差 → 错落
+  let ar = 0.75;                                     // 3:4 竖屏
+  if (im && im.w > 0 && im.h > 0) ar = Math.max(0.62, Math.min(1.45, im.w / im.h));
+  else if (!src) ar = 0.92;                          // 纯文字封面稍矮
+  const bg = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(p.coverColor || "")
+    ? p.coverColor : "";
+  const badge = cnt > 1 ? cnt + " 图"
+    : (p.htmlUrl || p.htmlCode ? "网页" : (cnt === 1 ? "图片" : "文字"));
+  const inner = src
+    ? `<img src="${esc(src)}" loading="lazy" alt="" referrerpolicy="no-referrer"
+         onerror="this.style.visibility='hidden'">`
+    : `<span class="t-cover-txt">${esc(tileCut(text.full || text.title, 24))}</span>`;
+  // 文字封面本身就是内容，右上角标会压住大字，干脆不显示
+  const badgeHtml = src ? `<span class="t-badge">${esc(badge)}</span>` : "";
+  return `<div class="t-cover${src ? "" : " text"}" data-ar="${ar.toFixed(3)}"
+      style="aspect-ratio:${ar.toFixed(3)}${bg ? `;background:${bg}` : ""}">
+      ${inner}${badgeHtml}</div>`;
+}
+
+function tileHtml(p) {
+  const name = p.authorName || "匿名";
+  const text = tileText(p);
+  return `<div class="card tile" data-id="${esc(p.id)}" data-uid="${esc(p.authorId)}"
+        data-name="${esc(name)}">
+    ${tileCover(p, text)}
+    <div class="t-info">
+      <div class="t-left">
+        ${avatarHtml(name, p.avatar, "sm")}
+        <span class="t-uname">${esc(tileCut(name, 6))}</span>
+      </div>
+      <div class="t-right">
+        <div class="t-title">${esc(text.title)}</div>
+        ${text.excerpt ? `<div class="t-excerpt">${esc(text.excerpt)}</div>` : ""}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ── 瀑布流：短列优先分配，追加/改宽度都不打乱已有顺序 ──
+const WALL_COL_MIN = 210;
+const WALL_GAP = 12;
+
+function wallColCount(box) {
+  const w = box.clientWidth || window.innerWidth || 900;
+  return Math.max(2, Math.min(5, Math.floor((w + WALL_GAP) / (WALL_COL_MIN + WALL_GAP)) || 2));
+}
+
+function wallReset(box) {
+  if (!box) return;
+  box.classList.remove("tile-wall");
+  if (box.id === "view") box.classList.remove("wall-view");
+}
+
+function wallNodes(html, start) {
+  const tmp = document.createElement("div");
+  tmp.innerHTML = html;
+  const nodes = Array.from(tmp.querySelectorAll(".tile"));
+  nodes.forEach((el, i) => { el.dataset.wallOrder = String(start + i); });
+  return nodes;
+}
+
+function wallOrderMax(box) {
+  let m = -1;
+  box.querySelectorAll(".tile").forEach(el => { m = Math.max(m, +(el.dataset.wallOrder || 0)); });
+  return m;
+}
+
+// mode: append（只加新卡） / replace（整页重排） / relayout（窗口变宽重排）
+function wallPlace(box, newNodes, mode) {
+  box.classList.add("tile-wall");
+  if (box.id === "view") box.classList.add("wall-view");   // 信息流整页加宽
+  const n = wallColCount(box);
+  let cols = Array.from(box.children).filter(el => el.classList.contains("tile-col"));
+  let nodes = newNodes;
+
+  if (mode === "append" && cols.length === n) {
+    // 沿用现有列，已有卡片不挪位置
+  } else {
+    const old = [];
+    cols.forEach(c => Array.from(c.children).forEach(el => old.push(el)));
+    nodes = old.concat(newNodes).sort((a, b) =>
+      (+(a.dataset.wallOrder || 0)) - (+(b.dataset.wallOrder || 0)));
+    box.innerHTML = "";
+    cols = [];
+    for (let i = 0; i < n; i++) {
+      const c = document.createElement("div");
+      c.className = "tile-col";
+      box.appendChild(c);
+      cols.push(c);
+    }
+  }
+
+  const heights = cols.map(c => mode === "append" ? c.getBoundingClientRect().height : 0);
+  const colW = (cols.length && cols[0].clientWidth) ? cols[0].clientWidth
+    : (box.clientWidth || 900) / n;
+  for (const el of nodes) {
+    const cv = el.querySelector(".t-cover");
+    const ar = Math.max(0.5, Math.min(2, cv ? (parseFloat(cv.dataset.ar) || 0.75) : 0.75));
+    let k = 0;
+    for (let i = 1; i < heights.length; i++) if (heights[i] < heights[k]) k = i;
+    cols[k].appendChild(el);
+    heights[k] += colW / ar + 86 + WALL_GAP;   // 封面高 + 底部信息区 + 间距
+  }
+}
+
+function wallRender(box, html, append) {
+  wallPlace(box, wallNodes(html, append ? wallOrderMax(box) + 1 : 0),
+    append ? "append" : "replace");
+}
+
 function userRowHtml(u, extra) {
-  return `<div class="u-row" data-uid="${esc(u.id)}" data-name="${esc(u.name)}">
-    ${avatarHtml(u.name, u.avatar)}
-    <div class="u-main">
-      <a class="u-name" href="#/user/${esc(u.id)}">${esc(u.name || "未知用户")}</a>
-      ${u.bio ? `<div class="u-bio">${esc(u.bio)}</div>` : ""}
-      <div class="u-stat">
+  const stat = u.hasStat ? `<div class="u-stat">
         <span>粉丝 <b>${esc(num(u.follower))}</b></span>
         <span>动态 <b>${esc(num(u.momentCount))}</b></span>
-      </div>
+      </div>` : "";
+  return `<div class="u-row${u.deleted ? " off" : ""}" data-uid="${esc(u.id)}" data-name="${esc(u.name)}">
+    ${avatarHtml(u.name, u.avatar)}
+    <div class="u-main">
+      <a class="u-name" href="#/user/${esc(u.id)}">${esc(u.name || "未知用户")}</a>${relBadgeHtml(u)}
+      ${u.bio ? `<div class="u-bio">${esc(u.bio)}</div>` : ""}
+      ${stat}
     </div>
     <div class="u-ops">${extra || ""}</div>
   </div>`;
@@ -835,6 +994,7 @@ async function loadPage(key, fetcher, renderer, opts = {}) {
     return !!(S.route && S.route.key === key);
   };
   if (!append && active()) {
+    wallReset(box());
     box().innerHTML = skel(opts.skel || 4);
   }
 
@@ -850,7 +1010,11 @@ async function loadPage(key, fetcher, renderer, opts = {}) {
     if (append) {
       st.items = st.items.concat(items);
       if (active()) {
-        box().insertAdjacentHTML("beforeend", items.map(renderer).join(""));
+        if (renderer === tileHtml) {
+          wallRender(box(), items.map(tileHtml).join(""), true);
+        } else {
+          box().insertAdjacentHTML("beforeend", items.map(renderer).join(""));
+        }
         bindDynamic(); bindRawToggle();
       }
     } else {
@@ -870,12 +1034,17 @@ async function loadPage(key, fetcher, renderer, opts = {}) {
 function renderItems(items, renderer, emptyMsg, container) {
   const box = container ? $(container) : $("#view");
   if (!box) return;
+  wallReset(box);
   if (!items.length) {
     box.innerHTML = `<div class="empty">${emptyMsg || "这里什么都没有"}</div>`;
     bindDynamic(); bindRawToggle();
     return;
   }
-  box.innerHTML = items.map(renderer).join("");
+  if (renderer === tileHtml) {
+    wallRender(box, items.map(tileHtml).join(""), false);
+  } else {
+    box.innerHTML = items.map(renderer).join("");
+  }
   bindDynamic();
   bindRawToggle();
 }
@@ -897,7 +1066,7 @@ async function viewFeed(kind) {
 
   const st = listState(key);
   if (st.loaded && st.items.length && S.route && S.route.key === key) {
-    renderItems(st.items, cardHtml, kind === "mine" ? "关注的人还没发动态" : "没有内容");
+    renderItems(st.items, feedRenderer(), kind === "mine" ? "关注的人还没发动态" : "没有内容");
     return;
   }
 
@@ -911,7 +1080,7 @@ async function viewFeed(kind) {
       .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
     items.forEach(x => { if (x.id) S.cache[x.id] = x; });
     return { items, token: d[NPT] || "" };
-  }, cardHtml, { empty: "没有内容", skel: 4 });
+  }, feedRenderer(), { empty: "没有内容", skel: 4 });
 }
 
 // ══════════════════════════════════════════
@@ -1038,7 +1207,7 @@ async function renderSearchResult(q) {
 function searchRenderer() {
   if (searchTab === "user") return u => userRowHtml(u, followBtnHtml(u));
   if (searchTab === "hashtag") return hashtagRowHtml;
-  return cardHtml;
+  return feedRenderer();
 }
 function searchEmptyMsg() {
   if (searchTab === "user") return "没搜到用户";
@@ -1046,12 +1215,78 @@ function searchEmptyMsg() {
   return "没搜到动态";
 }
 
+// 实测 ListFollows 每项只有 userBase + interactionStatus，不带 userStat
+function followLabel(u) {
+  if (u.isMutual) return "已互关";
+  if (u.isFollowing) return "已关注";
+  return u.isFollowedBy ? "回关" : "关注";
+}
+
+function relBadgeHtml(u) {
+  if (u.deleted) return '<span class="badge bad">已注销</span>';
+  if (u.isMe) return '<span class="badge web">我</span>';
+  return u.isMutual ? '<span class="badge">互相关注</span>'
+    : (u.isFollowedBy ? '<span class="badge">关注了你</span>' : "");
+}
+
+function renderFollowBtn(b, u) {
+  b.classList.toggle("on", !!u.isFollowing);
+  b.textContent = followLabel(u);
+  b.dataset.status = u.followStatus || "";
+}
+
+// ModifyFollow 实测返回顶层 {userId, followStatus}
+function relationOf(d) {
+  if (!d || typeof d !== "object") return null;
+  if (d.followStatus) return d;
+  const r = d.interactionStatus || d.relationStatus
+    || (d.userInfo && d.userInfo.interactionStatus)
+    || (d.user && d.user.interactionStatus);
+  return (r && (r.followStatus || r.isFollowing !== undefined)) ? r : null;
+}
+
+function applyRelation(u, rel) {
+  const fs = rel ? (rel.followStatus || "") : "";
+  u.followStatus = fs || (u.isFollowing
+    ? (u.isFollowedBy ? E.FS_FOLLOWED : E.FS_NONE)
+    : (u.isFollowedBy ? E.FS_MUTUAL : E.FS_FOLLOWING));
+  const s = u.followStatus;
+  u.isFollowing = s === E.FS_FOLLOWING || s === E.FS_MUTUAL;
+  u.isMutual = s === E.FS_MUTUAL;
+  u.isFollowedBy = s === E.FS_FOLLOWED || s === E.FS_MUTUAL;
+  return u;
+}
+
+function syncRelationUi(u) {
+  $$(`#view [data-follow="${u.id}"]`).forEach(b => renderFollowBtn(b, u));
+  const badge = document.getElementById("relBadge");
+  if (badge) badge.innerHTML = relBadgeHtml(u);
+  const cached = S.userCache[u.id];
+  if (cached && cached !== u) {
+    cached.followStatus = u.followStatus;
+    cached.isFollowing = u.isFollowing;
+    cached.isMutual = u.isMutual;
+    cached.isFollowedBy = u.isFollowedBy;
+  }
+}
+
+function findUser(uid) {
+  for (const k of Object.keys(S.lists)) {
+    const hit = (S.lists[k].items || []).find(x =>
+      x && x.id === uid && x.followStatus !== undefined);
+    if (hit) return hit;
+  }
+  return S.userCache[uid] || { id: uid, isFollowing: false, isMutual: false,
+    isFollowedBy: false, followStatus: "", deleted: false };
+}
+
 function followBtnHtml(u) {
   if (!u.id) return "";
   const mine = myId();
   if (mine && u.id === mine) return '<span class="u-mine">本人</span>';
-  return `<button class="f-btn${u.isFollowing ? " on" : ""}" data-follow="${esc(u.id)}">
-    ${u.isFollowing ? "已关注" : "关注"}</button>`;
+  if (u.deleted) return '<span class="u-mine">已注销</span>';
+  return `<button class="f-btn${u.isFollowing ? " on" : ""}" data-follow="${esc(u.id)}"
+    data-status="${esc(u.followStatus || "")}">${followLabel(u)}</button>`;
 }
 
 // ══════════════════════════════════════════
@@ -1140,7 +1375,7 @@ async function viewUser(id) {
     if (mine && id === mine) {
       const me = S.me || (S.me = await read("moment.v1.UserService/GetMe", { view: E.VIEW_FULL }));
       u = parseUser(me); u.isMe = true;
-    } else if (S.userCache[id]) {
+    } else if (S.userCache[id] && S.userCache[id].hasStat) {
       u = S.userCache[id];
     } else {
       const d = await read("moment.v1.UserService/GetUserProfile", { userId: id });
@@ -1158,7 +1393,10 @@ async function viewUser(id) {
     : (() => {
         const inLocal = (S.block || []).some(x => (x.userId || "") === u.id);
         const blocked = !!u.isBlocked || inLocal;
-        return `<button class="p-btn${u.isFollowing ? " on" : ""}" id="btnFollow">${u.isFollowing ? "已关注" : "关注"}</button>
+        if (u.deleted) return `<span class="u-mine">该用户已注销</span>
+       <button class="p-btn${blocked ? " danger" : ""}" id="btnBlockUser">${blocked ? "解除拉黑" : "拉黑"}</button>`;
+        return `<button class="p-btn${u.isFollowing ? " on" : ""}" id="btnFollow"
+          data-status="${esc(u.followStatus || "")}">${followLabel(u)}</button>
        <button class="p-btn${blocked ? " danger" : ""}" id="btnBlockUser">${blocked ? "解除拉黑" : "拉黑"}</button>
        <a class="p-btn" href="#/follows/${esc(u.id)}">TA 的关注</a>`;
       })();
@@ -1168,16 +1406,15 @@ async function viewUser(id) {
     <div class="profile">
       ${avatarHtml(u.name, u.avatar, "lg")}
       <div class="p-info">
-        <div class="p-name">${esc(u.name || "未知用户")}${u.isMe ? '<span class="badge web">我</span>' : ""}
-          ${u.isMutual ? '<span class="badge">互相关注</span>' : (u.isFollowedBy ? '<span class="badge">关注了你</span>' : "")}
+        <div class="p-name">${esc(u.name || "未知用户")}<span id="relBadge">${relBadgeHtml(u)}</span>
           ${u.isBlocked ? '<span class="badge bad">已拉黑</span>' : ""}</div>
         ${u.bio ? `<div class="p-bio">${esc(u.bio)}</div>` : ""}
-        <div class="p-stat">
+        ${u.hasStat ? `<div class="p-stat">
           <span>粉丝 <b>${esc(num(u.follower))}</b></span>
           <span>关注 <b>${esc(num(u.following))}</b></span>
           <span>动态 <b>${esc(num(u.momentCount))}</b></span>
           <span>获赞 <b>${esc(num(u.liked))}</b></span>
-        </div>
+        </div>` : ""}
       </div>
     </div>
     <div class="p-ops">${ops}</div>
@@ -1187,16 +1424,18 @@ async function viewUser(id) {
   if ($("#btnFollow")) {
     $("#btnFollow").onclick = async () => {
       const b = $("#btnFollow");
-      const on = b.classList.contains("on");
+      const on = u.isFollowing;
+      b.disabled = true;
       try {
-        await write("moment.v1.FollowService/ModifyFollow", {
+        const d = await write("moment.v1.FollowService/ModifyFollow", {
           userId: u.id, action: on ? E.UNFOLLOW : E.FOLLOW,
         });
-        b.classList.toggle("on", !on);
-        b.textContent = !on ? "已关注" : "关注";
-        u.isFollowing = !on;
-        toast(!on ? "已关注" : "已取关");
+        applyRelation(u, relationOf(d));
+        renderFollowBtn(b, u);
+        syncRelationUi(u);
+        toast(on ? "已取关" : (u.isMutual ? "已互相关注" : "已关注"));
       } catch (e) { toast("操作失败：" + e.message); }
+      b.disabled = false;
     };
   }
   if ($("#btnBlockUser")) {
@@ -1245,7 +1484,7 @@ async function viewUser(id) {
       .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
     items.forEach(x => { if (x.id) S.cache[x.id] = x; });
     return { items, token: d[NPT] || "" };
-  }, cardHtml, { empty: "还没有发过动态", skel: 2, container: "#uMoments" });
+  }, feedRenderer(), { empty: "还没有发过动态", skel: 2, container: "#uMoments" });
 
   // 缓存整页 DOM（不含滚动位置），返回时直接还原，不重新请求
   S.userPage = { id: u.id, html: $("#view").innerHTML };
@@ -1262,28 +1501,52 @@ async function viewUserAppend(id) {
       .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
     items.forEach(x => { if (x.id) S.cache[x.id] = x; });
     return { items, token: d[NPT] || "" };
-  }, cardHtml, { append: true, container: "#uMoments" });
+  }, feedRenderer(), { append: true, container: "#uMoments" });
   // 追加后同步缓存，返回时能看到已加载的全部
   if (S.userPage && S.userPage.id === id) S.userPage.html = $("#view").innerHTML;
 }
 
-async function viewFollows(id) {
-  $("#view").innerHTML = skel(3);
-  try {
-    const d = await read("moment.v1.FollowService/ListFollows",
-      { userId: id, followType: E.FOLLOWINGS, pageSize: 50 });
+let followsTab = "followings";
+
+const followsKey = (id) => "follows_" + followsTab + "_" + id;
+
+function followsFetcher(id) {
+  return async (token) => {
+    const body = {
+      userId: id, pageSize: 50,
+      followType: followsTab === "followers" ? E.FOLLOWERS : E.FOLLOWINGS,
+    };
+    if (token) body[PT] = token;
+    const d = await read("moment.v1.FollowService/ListFollows", body);
     const items = pickList(d, "moment.v1.FollowService/ListFollows")
       .map(unwrap).map(parseUser);
-    $("#view").innerHTML = `<a class="back" href="javascript:history.back()">${ICON.prev} 返回</a>
-      <div class="sec-hd">关注列表</div>`;
-    const box = document.createElement("div");
-    box.innerHTML = items.length ? items.map(u => userRowHtml(u, followBtnHtml(u))).join("")
-      : `<div class="empty">还没有关注任何人</div>`;
-    $("#view").appendChild(box);
-    bindDynamic();
-  } catch (e) {
-    $("#view").innerHTML = `<div class="err">加载失败：${esc(e.message)}</div>`;
-  }
+    return { items, token: d[NPT] || "" };
+  };
+}
+
+const followsRenderer = (u) => userRowHtml(u, followBtnHtml(u));
+
+async function viewFollows(id) {
+  $("#view").innerHTML = `<a class="back" href="javascript:history.back()">${ICON.prev} 返回</a>
+    <div class="seg-tabs">
+      <button class="s-tab${followsTab === "followings" ? " on" : ""}" data-f="followings">关注</button>
+      <button class="s-tab${followsTab === "followers" ? " on" : ""}" data-f="followers">粉丝</button>
+    </div>
+    <div id="fList"></div>`;
+  $$("#view .s-tab").forEach(b => {
+    b.onclick = () => {
+      if (followsTab === b.dataset.f) return;
+      followsTab = b.dataset.f;
+      viewFollows(id);
+    };
+  });
+  await loadPage(followsKey(id), followsFetcher(id), followsRenderer,
+    { empty: "这里还没有人", skel: 3, container: "#fList" });
+}
+
+async function viewFollowsMore(id) {
+  await loadPage(followsKey(id), followsFetcher(id), followsRenderer,
+    { append: true, container: "#fList" });
 }
 
 // ══════════════════════════════════════════
@@ -1336,9 +1599,7 @@ async function viewHashtag(idOrName) {
       .map(f => (f && f.moment) || f)
       .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
     items.forEach(x => { if (x.id) S.cache[x.id] = x; });
-    $("#hList").innerHTML = items.length ? items.map(cardHtml).join("")
-      : `<div class="empty">这个话题下还没有动态</div>`;
-    bindDynamic();
+    renderItems(items, feedRenderer(), "这个话题下还没有动态", "#hList");
   } catch (e) {
     $("#hList").innerHTML = `<div class="err">加载失败：${esc(e.message)}</div>`;
   }
@@ -1580,11 +1841,86 @@ async function loadSimilar(id) {
 // ══════════════════════════════════════════
 //  评论
 // ══════════════════════════════════════════
+// 内嵌子评论带 repliedComment.user，ListSubComments 只给 id，靠索引回填
+function indexComments(list) {
+  for (const raw of list || []) {
+    const c = (raw && raw.comment) || raw;
+    const a = (c && c.author) || {};
+    const id = c && c.id;
+    if (id && (a.userId || a.name)) {
+      S.cmtIndex[String(id)] = { userId: a.userId || "", name: a.name || "" };
+    }
+    if (c && Array.isArray(c.subComments)) indexComments(c.subComments);
+  }
+}
+
+function cmtReplyTo(c) {
+  const rc = c.repliedComment || {};
+  const ru = rc.user || {};
+  const hit = S.cmtIndex[String(rc.id || "")] || {};
+  const uid = ru.userId || hit.userId || "";
+  const au = (c.author && (c.author.userId || c.author.userBase && c.author.userBase.userId)) || "";
+  if (!uid || uid === au) return null;
+  return { id: rc.id || "", userId: uid, name: ru.name || hit.name || "" };
+}
+
+// ListSubComments 的请求体只认 rootCommentId / pageSize / pageToken：
+// 传 count 会被静默忽略并按默认 10 条返回，翻页要读响应里的 nextPageToken。
+// rootCommentId 由服务端按十进制整数解析：空串、含字母、JSON 数字型都会直接
+// 400（strconv.ParseInt: parsing ""），所以发出前必须归一化并校验。
+const SUB_PAGE_SIZE = 50;
+const SUB_MAX_PAGES = 20;
+
+function normalizeRootId(raw) {
+  let s = "";
+  if (typeof raw === "string") s = raw.trim();
+  else if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) s = String(raw);
+  return /^\d+$/.test(s) ? s : "";
+}
+
+// 单页请求：rid 非法时直接抛错，不再把坏请求发给服务端
+async function fetchSubs(mid, rid, token) {
+  const rootId = normalizeRootId(rid);
+  if (!rootId) {
+    throw new Error("评论 ID 无效：rootCommentId 必须是非空数字串，已取消请求");
+  }
+  const body = { momentId: mid, rootCommentId: rootId, pageSize: SUB_PAGE_SIZE };
+  if (token) body.pageToken = token;
+  const d = (await read("moment.v1.CommentService/ListSubComments", body)) || {};
+  const list = (Array.isArray(d.subComments) ? d.subComments : [])
+    .map(x => (x && x.comment) || x);
+  indexComments(list);
+  return { list, next: d[NPT] ? String(d[NPT]).trim() : "" };
+}
+
+// 循环翻页取全：pageSize + nextPageToken，自带去重与死循环保护
+async function fetchAllSubs(mid, rid) {
+  const out = [];
+  const seen = new Set();
+  let token = "";
+  for (let page = 0; page < SUB_MAX_PAGES; page++) {
+    const { list, next } = await fetchSubs(mid, rid, token);
+    for (const c of list) {
+      if (!c) continue;
+      const id = c.id || c.commentId || "";
+      const key = id === "" ? "" : String(id);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      out.push(c);
+    }
+    if (!next || next === token) break;
+    token = next;
+  }
+  return out;
+}
+
 async function loadComments(id) {
   const box = $("#cmtList");
   if (!box) return;
   try {
     const d = await read("moment.v1.CommentService/ListComments", { momentId: id, pageSize: 50 });
+    S.cmtIndex = {};
+    indexComments(Array.isArray(d.comments) ? d.comments : []);
     const list = pickList(d, "moment.v1.CommentService/ListComments").map(parseComment);
     box.innerHTML = list.length ? list.map(c => cmtHtml(c, false)).join("")
       : `<div class="empty" style="padding:24px 0">还没有评论</div>`;
@@ -1598,24 +1934,24 @@ function cmtHtml(c, isSub) {
   const name = c.authorName || "匿名";
   const badge = (c.isBot ? '<span class="badge bot">BOT</span>' : "")
     + (c.ai ? '<span class="badge ai">AI</span>' : "");
-  const sub = (c.sub && c.sub.length)
-    ? `<div class="sub">${c.sub.map(s => cmtHtml(parseComment(s), true)).join("")}</div>` : "";
+  const inline = Array.isArray(c.sub) ? c.sub : [];
+  const inlineCnt = inline.length;
   const subTotal = Number(c.subNum || 0);
-  const inlineCnt = (c.sub && c.sub.length) || 0;
-  const needFetch = !isSub && subTotal > inlineCnt;
+  const showN = isSub ? inlineCnt : Math.min(inlineCnt, 2);
 
-  let subHtml = sub;
-  if (c.sub && c.sub.length > 2 && !isSub) {
-    const head = c.sub.slice(0, 2);
-    subHtml = `<div class="sub">${head.map(s => cmtHtml(parseComment(s), true)).join("")}</div>
-      <div class="sub-more" data-sub="${esc(c.id)}"
-           ${c.subToken ? `data-token="${esc(c.subToken)}"` : ""}>展开其余 ${c.sub.length - 2} 条回复</div>
-      <div class="sub-rest" data-subrest="${esc(c.id)}" style="display:none">
-        ${c.sub.slice(2).map(s => cmtHtml(parseComment(s), true)).join("")}</div>`;
+  let subHtml = "";
+  if (inlineCnt) {
+    const rest = inline.slice(showN);
+    subHtml = `<div class="sub" data-sublist="${esc(c.id)}">`
+      + inline.slice(0, showN).map(s => cmtHtml(parseComment(s), true)).join("")
+      + (rest.length ? `<div data-subrest="${esc(c.id)}" style="display:none">`
+          + rest.map(s => cmtHtml(parseComment(s), true)).join("") + `</div>` : "")
+      + `</div>`;
   }
-  const fetchMore = (needFetch && c.subToken)
-    ? `<div class="sub-more" data-sub="${esc(c.id)}" data-token="${esc(c.subToken)}"
-         data-mode="fetch">加载其余 ${subTotal - inlineCnt} 条回复</div>` : "";
+  const hiddenLocal = isSub ? 0 : inlineCnt - showN;
+  const missing = Math.max(0, subTotal - inlineCnt);
+  const moreBtn = (!isSub && hiddenLocal + missing > 0)
+    ? `<div class="sub-more" data-sub="${esc(c.id)}" data-missing="${missing}">${ICON.caretD} 查看全部 ${subTotal || inlineCnt} 条回复</div>` : "";
 
   return `<div class="cmt" data-cid="${esc(c.id)}" data-uid="${esc(c.authorId)}"
             data-name="${esc(name)}">
@@ -1623,16 +1959,17 @@ function cmtHtml(c, isSub) {
     <div class="cmt-main">
       <div class="cmt-n">
         <a class="u-link" href="#/user/${esc(c.authorId)}">${esc(name)}</a>${badge}
+        ${c.replyTo ? `<span class="cmt-reply">回复 <a class="u-link" href="#/user/${esc(c.replyTo.userId)}">${esc(c.replyTo.name || "对方")}</a></span>` : ""}
       </div>
       <div class="cmt-t">${esc(c.text)}</div>
       <div class="cmt-f">
         <span class="act" data-reply="${esc(c.id)}">回复</span>
         <span class="act${c.liked ? " on" : ""}" data-clike="${esc(c.id)}">${ICON.like} ${esc(num(c.like))}</span>
-        <span>${ICON.cmt} ${esc(num(c.subNum))}</span>
+        ${c.subNum ? `<span>${ICON.cmt} ${esc(num(c.subNum))}</span>` : ""}
         <span>${esc(fmtTime(c.time))}</span>
         ${c.mine ? `<span class="act c-del" data-cdel="1">${ICON.trash} 删除</span>` : ""}
       </div>
-      ${subHtml}${fetchMore}
+      ${subHtml}${moreBtn}
     </div>
   </div>`;
 }
@@ -1670,21 +2007,40 @@ function bindComments(p) {
   $$("#cmtList .sub-more").forEach(el => {
     if (el.dataset.b) return; el.dataset.b = "1";
     el.onclick = async () => {
-      const rest = document.querySelector(`[data-subrest="${el.dataset.sub}"]`);
-      if (rest) { rest.style.display = "block"; el.style.display = "none"; return; }
+      const rid = el.dataset.sub
+        || (el.closest(".cmt") && el.closest(".cmt").dataset.cid) || "";
+      let listEl = document.querySelector(`#cmtList [data-sublist="${rid}"]`);
+      if (!listEl) {
+        el.insertAdjacentHTML("beforebegin", `<div class="sub" data-sublist="${rid}"></div>`);
+        listEl = document.querySelector(`#cmtList [data-sublist="${rid}"]`);
+      }
+      const rest = document.querySelector(`#cmtList [data-subrest="${rid}"]`);
+      if (rest) rest.style.display = "block";
+      const need = Number(el.dataset.missing || 0);
+      if (!need) { el.remove(); return; }
       el.textContent = "加载中…";
       try {
-        const body = { momentId: mid, rootCommentId: el.dataset.sub, count: 50 };
-        if (el.dataset.token) body.pageToken = el.dataset.token;
-        const d = await read("moment.v1.CommentService/ListSubComments", body);
-        const list = pickList(d, "moment.v1.CommentService/ListSubComments")
-          .map(unwrap).map(parseComment);
-        if (d && d.nextPageToken) el.dataset.token = d.nextPageToken;
-        const box = el.parentElement.querySelector(".sub") || el.parentElement;
-        box.insertAdjacentHTML("beforeend",
-          list.map(s => cmtHtml(s, true)).join(""));
-        el.style.display = "none";
-      } catch (err) { toast("加载失败：" + err.message); el.textContent = "重试"; }
+        // 不再依赖内嵌的 subCommentPageToken：用 pageSize + nextPageToken 一次取全，
+        // 再与已渲染的楼中楼按 id 去重合并
+        const got = await fetchAllSubs(mid, rid);
+        if (!listEl) throw new Error("回复容器创建失败");
+        if (!got.length) {
+          el.textContent = "没有更多回复";
+          el.style.pointerEvents = "none";
+          return;
+        }
+        const have = new Set(Array.from(listEl.querySelectorAll("[data-cid]"))
+          .map(x => x.dataset.cid));
+        const fresh = got.filter(x => x && x.id && !have.has(String(x.id)));
+        listEl.insertAdjacentHTML("beforeend",
+          fresh.map(s => cmtHtml(parseComment(s), true)).join(""));
+        el.remove();
+        bindComments({ id: mid });
+      } catch (err) {
+        toast("加载失败：" + err.message);
+        el.textContent = "加载回复失败，点击重试";
+        el.dataset.b = "";
+      }
     };
   });
 
@@ -1873,15 +2229,20 @@ function bindDynamic() {
     el.onclick = async (e) => {
       e.stopPropagation();
       const uid = el.dataset.follow;
-      const on = el.classList.contains("on");
+      const u = findUser(uid);
+      if (u.deleted) { toast("该用户已注销"); return; }
+      const on = u.isFollowing;
+      el.disabled = true;
       try {
-        await write("moment.v1.FollowService/ModifyFollow", {
+        const d = await write("moment.v1.FollowService/ModifyFollow", {
           userId: uid, action: on ? E.UNFOLLOW : E.FOLLOW,
         });
-        el.classList.toggle("on", !on);
-        el.textContent = !on ? "已关注" : "关注";
-        toast(!on ? "已关注" : "已取关");
+        applyRelation(u, relationOf(d));
+        renderFollowBtn(el, u);
+        syncRelationUi(u);
+        toast(on ? "已取关" : (u.isMutual ? "已互相关注" : "已关注"));
       } catch (err) { toast("操作失败：" + err.message); }
+      el.disabled = false;
     };
   });
 
@@ -2063,7 +2424,7 @@ function renderComposeImgs() {
     <div class="cv-img${x.status === "fail" ? " bad" : ""}">
       <img src="${esc(x.preview)}" alt="">
       ${x.status === "up" ? '<div class="cv-img-mask">上传中…</div>' : ""}
-      ${x.status === "ok" ? '<div class="cv-img-ok"><i class="fa-solid fa-check"></i></div>' : ""}
+      ${x.status === "ok" ? '<div class="cv-img-ok"><i class="si si-check"></i></div>' : ""}
       ${x.status === "fail" ? '<div class="cv-img-mask bad">失败</div>' : ""}
       <span class="cv-img-x" data-i="${i}">${ICON.close}</span>
     </div>`).join("")
@@ -2372,6 +2733,8 @@ async function router() {
   const r = parseHash();
   const prev = S.route;
   S.route = r;
+  // 只有信息流整页是瀑布流容器；进详情/个人页等先撤掉，避免整页被 flex 拉横
+  $("#view").classList.remove("wall-view", "tile-wall");
 
   // 换页就清掉上一页的原始 JSON 缓存，避免长期累积
   if (!prev || prev.key !== r.key) {
@@ -2396,7 +2759,7 @@ async function router() {
     if (r.view === "feed" || r.view === "mine") {
       const st = listState(r.key);
       if (st.loaded && st.items.length) {
-        renderItems(st.items, cardHtml, "没有内容");
+        renderItems(st.items, feedRenderer(), "没有内容");
         restore();
       } else await viewFeed(r.view);
       return;
@@ -2448,11 +2811,12 @@ window.addEventListener("scroll", () => {
   const r = S.route;
   const V = r.view;
   if (V !== "feed" && V !== "mine" && V !== "notify"
-      && V !== "search" && V !== "user") return;
+      && V !== "search" && V !== "user" && V !== "follows") return;
 
   let key = r.key;
   if (V === "search") key = searchKey((S.route && S.route.q) || "");
   else if (V === "user") key = "uMoments_" + r.id;
+  else if (V === "follows") key = followsKey(r.id);
 
   const st = S.lists[key];
   if (!st || st.loading || !st.token) return;
@@ -2461,6 +2825,7 @@ window.addEventListener("scroll", () => {
   if (V === "notify") viewNotifyAppend();
   else if (V === "search") searchAppend((S.route && S.route.q) || "");
   else if (V === "user") viewUserAppend(r.id);
+  else if (V === "follows") viewFollowsMore(r.id);
   else viewFeedAppend(V);
 });
 
@@ -2520,24 +2885,17 @@ async function viewFeedAppend(kind) {
       .map(parseMoment).filter(x => x.id || x.title || x.excerpt);
     items.forEach(x => { if (x.id) S.cache[x.id] = x; });
     return { items, token: d[NPT] || "" };
-  }, cardHtml, { append: true });
+  }, feedRenderer(), { append: true });
 }
 
-$("#btnRefresh").onclick = async () => {
-  const r = S.route;
-  if (!r) return;
-  // 列表 key 未必等于路由 key（个人主页是 uMoments_<id>，搜索是 search_<tab>_<q>）
-  const keys = [r.key];
-  if (r.view === "user") keys.push("uMoments_" + r.id);
-  if (r.view === "search") keys.push(searchKey(r.q || ""));
-  for (const k of keys) {
-    if (S.lists[k]) { S.lists[k].token = ""; S.lists[k].loaded = false; S.lists[k].scroll = 0; }
-  }
-  // 个人主页缓存也作废，强制重拉
-  if (r.view === "user") S.userPage = null;
-  await router();
-  toast("已刷新");
-};
+// 窗口宽度变化（含侧栏/缩放）重新分列，已加载的卡片不重新请求
+let wallResizeTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(wallResizeTimer);
+  wallResizeTimer = setTimeout(() => {
+    $$(".tile-wall").forEach(box => wallPlace(box, [], "relayout"));
+  }, 160);
+});
 
 // ══════════════════════════════════════════
 //  启动

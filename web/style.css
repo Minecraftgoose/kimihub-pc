@@ -102,7 +102,8 @@
 body{
   background:var(--bg);color:var(--txt);
   font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
-  padding-bottom:40px;
+  /* 给底部悬浮 tab 栏与右下悬浮球留白，避免最后几张卡片被压住 */
+  padding-bottom:130px;
   transition:background-color .2s ease,color .2s ease;
 }
 
@@ -116,24 +117,45 @@ body{
 .logo{font-weight:800;font-size:16px;white-space:nowrap}
 .logo a{color:inherit;text-decoration:none}
 .logo span{color:var(--pri)}
-nav{display:flex;gap:4px;flex:1}
-.tab{
-  border:none;background:none;padding:6px 14px;border-radius:8px;cursor:pointer;
-  font-size:14px;color:var(--sub);text-decoration:none;display:inline-block;
-}
-.tab.on{background:var(--pri-bg);color:var(--pri);font-weight:700}
-.right{display:flex;align-items:center;gap:8px}
-#status{font-size:12px;color:var(--sub)}
+#status{margin-left:auto;font-size:12px;color:var(--sub);white-space:nowrap}
 #status.ok{color:var(--green)}
 #status.bad{color:var(--red)}
 
-#btnRefresh,#btnTheme{
-  border:1px solid var(--line);background:var(--card);border-radius:8px;
-  width:32px;height:32px;cursor:pointer;font-size:14px;color:var(--txt-2);
-  display:inline-flex;align-items:center;justify-content:center;
-  transition:border-color .15s,color .15s,background-color .15s;
+/* ── 底部悬浮胶囊 tab 栏 ── */
+#tabbar{
+  position:fixed;z-index:60;bottom:18px;
+  left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;gap:4px;padding:6px;
+  background:var(--card);border:1px solid var(--line);
+  border-radius:999px;box-shadow:var(--shadow-pop);
+  max-width:calc(100vw - 32px);
 }
-#btnRefresh:hover,#btnTheme:hover{border-color:var(--pri);color:var(--pri)}
+#tabbar .tab{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:3px;min-width:68px;padding:7px 10px;border-radius:999px;
+  color:var(--sub);text-decoration:none;font-size:11px;line-height:1.25;
+  cursor:pointer;transition:background-color .15s,color .15s;
+}
+#tabbar .tab i{font-size:17px;line-height:1}
+#tabbar .tab:hover:not(.on){background:var(--panel);color:var(--pri)}
+#tabbar .tab.on{background:var(--pri-bg);color:var(--pri);font-weight:700}
+
+/* ── 右下角悬浮球：发新帖（上）/ 深浅色（下） ── */
+#fabs{
+  position:fixed;z-index:61;right:16px;bottom:18px;
+  display:flex;flex-direction:column;align-items:center;gap:12px;
+}
+.fab{
+  width:48px;height:48px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--line);background:var(--card);color:var(--txt-2);
+  font-size:19px;text-decoration:none;cursor:pointer;
+  box-shadow:var(--shadow-pop);
+  transition:transform .15s,border-color .15s,color .15s,filter .15s;
+}
+.fab:hover{border-color:var(--pri);color:var(--pri);transform:translateY(-2px)}
+#fabCompose{background:var(--pri);border-color:var(--pri);color:#fff;font-size:20px}
+#fabCompose:hover{color:#fff;filter:brightness(1.1)}
 
 /* ══════════════ 内容区 ══════════════ */
 .view.hidden,.hidden{display:none!important}
@@ -315,6 +337,10 @@ nav{display:flex;gap:4px;flex:1}
 .sub-more{font-size:12.5px;color:var(--pri);cursor:pointer;margin-top:6px;display:inline-block}
 .sub-more:hover{text-decoration:underline}
 .sub-rest{margin-top:4px}
+.cmt-reply{font-weight:400;font-size:12px;color:var(--sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmt-reply .u-link{color:var(--pri);text-decoration:none}
+.u-row.off{opacity:.62}
+.f-btn:disabled,.p-btn:disabled{opacity:.5;cursor:default;pointer-events:none}
 
 /* ---------- 网页 iframe 预览 ---------- */
 .web-box{margin:10px 0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
@@ -624,7 +650,6 @@ pre.raw{
 .preset:hover{background:var(--pri-bg);border-color:var(--pri);color:var(--pri)}
 
 /* ══════════════ 发文 ══════════════ */
-.tab.compose{font-size:14px;padding:0 8px;display:inline-flex;align-items:center}
 .compose-view{max-width:640px}
 .cv-field{margin-bottom:12px}
 .cv-label{font-size:12.5px;color:var(--sub);margin-bottom:5px;display:block}
@@ -701,10 +726,22 @@ pre.raw{
 .u-name,.p-name,.cmt-n{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ══════════════ 响应式 ══════════════ */
+/* 窄屏：tab 栏只留图标，并让出右侧通道给悬浮球 */
+@media(max-width:640px){
+  #tabbar{
+    left:12px;right:76px;transform:none;
+    max-width:none;justify-content:space-between;padding:5px 6px;
+  }
+  #tabbar .tab{min-width:0;flex:1;padding:10px 4px}
+  #tabbar .t-label{display:none}
+  #tabbar .tab i{font-size:19px}
+  #fabs{right:12px;bottom:16px;gap:10px}
+  .fab{width:44px;height:44px;font-size:18px}
+  #fabCompose{font-size:19px}
+}
+
 @media(max-width:520px){
   #view{padding-left:10px;padding-right:10px}
-  nav{gap:2px}
-  .tab{padding:6px 9px;font-size:13px}
   #status{display:none}
   #top{gap:8px;padding:0 10px}
 }
@@ -736,4 +773,68 @@ pre.raw{
 [data-theme="dark"] .note-ic{
   background:rgba(255,255,255,.08);
   padding:1px;
+}
+
+/* ══════════════════════════════════════════
+   补丁：小红书式多排错开小卡片（瀑布流）
+   · 图片在上，左下头像，右下标题 + 正文摘要
+   · 封面默认 3:4 竖屏；有原图尺寸时按真实比例，卡片高度自然参差
+   ══════════════════════════════════════════ */
+/* 信息流整页加宽，其它页面（个人页/话题/搜索）保持原宽度 */
+#view.wall-view{max-width:1280px}
+
+.tile-wall{display:flex;align-items:flex-start;gap:12px;width:100%}
+.tile-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:12px}
+
+.tile{
+  background:var(--card);border:1px solid var(--card-line);
+  border-radius:12px;overflow:hidden;box-shadow:var(--shadow);
+  padding:0;margin:0;cursor:pointer;
+  transition:transform .15s ease,box-shadow .15s ease;
+}
+.tile:hover{transform:translateY(-2px);box-shadow:var(--shadow-h)}
+
+.t-cover{
+  position:relative;width:100%;aspect-ratio:3/4;overflow:hidden;
+  background:var(--panel-2);display:flex;align-items:center;justify-content:center;
+}
+.t-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.t-cover.text{
+  padding:16px 14px;align-items:center;justify-content:center;text-align:center;
+  background:linear-gradient(150deg,var(--pri-bg),var(--panel-2));
+}
+.t-cover-txt{
+  font-size:15px;line-height:1.6;font-weight:700;color:var(--txt-2);
+  word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
+}
+.t-badge{
+  position:absolute;right:7px;top:7px;
+  font-size:10px;line-height:1.5;padding:1px 7px;border-radius:9px;
+  color:#fff;background:rgba(0,0,0,.42);
+}
+
+.t-info{display:flex;align-items:flex-start;gap:9px;padding:9px 10px 11px}
+.t-left{width:44px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px}
+.t-left .avatar{width:32px;height:32px;font-size:12px}
+.t-uname{
+  font-size:10.5px;line-height:1.3;color:var(--sub);
+  max-width:44px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.t-right{flex:1;min-width:0}
+.t-title{
+  font-size:13px;font-weight:700;line-height:1.45;color:var(--txt);word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.t-excerpt{
+  margin-top:3px;font-size:11.5px;line-height:1.55;color:var(--sub);word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+
+@media(max-width:520px){
+  .tile-wall{gap:9px}
+  .tile-col{gap:9px}
+  .t-info{padding:8px 8px 9px;gap:7px}
+  .t-left{width:38px}
+  .t-uname{max-width:38px}
 }
