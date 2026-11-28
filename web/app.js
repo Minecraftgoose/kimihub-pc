@@ -398,6 +398,60 @@ function skel(n = 4) {
 }
 
 // ══════════════════════════════════════════
+//  封面 URL 提取
+//  ⚠️ proto JSON 里没赋值的 message 常被序列化成 {}（truthy！），
+//     `m.coverImage || htmlFile.coverImage` 会被这个空对象短路，
+//     导致真正放在 chatShareCard.htmlFile.coverImage 的网页封面全丢。
+//     所以必须逐个候选"取到 URL 才算数"，不能用 || 短路。
+// ══════════════════════════════════════════
+const IMG_THUMB_KEYS = ["thumbnailUrl", "url", "originUrl", "downloadUrl",
+  "previewUrl", "mobileThumbnailUrl", "fullSizeUrl"];
+const IMG_FULL_KEYS = ["originUrl", "url", "thumbnailUrl", "downloadUrl",
+  "fullSizeUrl", "previewUrl", "mobileThumbnailUrl"];
+
+function imageUrlOf(o, keys) {
+  if (!o) return "";
+  if (typeof o === "string") return /^(https?:\/\/|\/|data:)/i.test(o) ? o : "";
+  if (typeof o !== "object") return "";
+  for (const k of keys) {
+    const v = o[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return "";
+}
+
+function firstImageUrl(cands, keys) {
+  for (const c of cands) {
+    const u = imageUrlOf(c, keys);
+    if (u) return u;
+  }
+  return "";
+}
+
+/** 一个 Moment 里所有可能放封面的对象（按可信度排序） */
+function momentCoverObjs(m) {
+  const ct = m.content || {};
+  const card = m.chatShareCard || {};
+  const hf = card.htmlFile || {};
+  const list = [m.coverImage, hf.coverImage, card.coverImage,
+    ct.coverImage, card.image, hf.image];
+  const il = card.imageList && card.imageList.items;
+  if (Array.isArray(il)) {
+    il.forEach(it => { if (it) list.push(it.imageInfo || it.image || it); });
+  }
+  return list;
+}
+
+function imageSizeOf(o) {
+  if (!o || typeof o !== "object") return { w: 0, h: 0 };
+  const ex = o.extra || o.thumbnailExtra || {};
+  return {
+    w: Number(o.width || ex.width || 0) || 0,
+    h: Number(o.height || ex.height || 0) || 0,
+  };
+}
+
+// ══════════════════════════════════════════
 //  动态结构归一化
 //   ① 标准 Moment  { content:{...}, author:{userBase}, ... }
 //   ② 扁平形态     { title, excerpt, author:{userId,...}, images:[...] }
@@ -466,7 +520,6 @@ function parseMoment(raw) {
   const chatInfo = content.chatInfo || {};
   const card = m.chatShareCard || {};
   const htmlFile = card.htmlFile || {};
-  const coverImg = m.coverImage || htmlFile.coverImage || {};
 
   const media = content.media || {};
   const images = (Array.isArray(media.images) ? media.images : [])
@@ -486,6 +539,18 @@ function parseMoment(raw) {
   const mtype = content.type || "";
   const isChatPost = mtype === "MOMENT_TYPE_CHAT";
   const isImagePost = mtype === "MOMENT_TYPE_IMAGE" || (!mtype && images.length > 0);
+
+  // 封面候选逐个试，跳过空 message；网页帖的封面通常在
+  // chatShareCard.htmlFile.coverImage 或 imageList.items[].imageInfo
+  const coverObjs = momentCoverObjs(m);
+  const coverUrl = firstImageUrl(coverObjs, IMG_THUMB_KEYS);
+  const coverFullUrl = firstImageUrl(coverObjs, IMG_FULL_KEYS);
+  let coverW = 0, coverH = 0;
+  for (const o of coverObjs) {
+    if (!imageUrlOf(o, IMG_THUMB_KEYS)) continue;
+    const sz = imageSizeOf(o);
+    if (sz.w > 0 && sz.h > 0) { coverW = sz.w; coverH = sz.h; break; }
+  }
 
   const htmlUrl = htmlFile.cdnUrl || "";
   let htmlCode = "";
@@ -513,12 +578,12 @@ function parseMoment(raw) {
     images,
     isImagePost,
     isChatPost,
+    isWebPost: !!(htmlUrl || htmlCode) || (!isImagePost && !!coverUrl),
     cover: isImagePost ? "" : (
-      (images.length && (images[0].thumb || images[0].full)) ||
-      (coverImg.thumbnailUrl || coverImg.url || "")),
+      (images.length && (images[0].thumb || images[0].full)) || coverUrl),
     coverFull: isImagePost ? "" : (
-      (images.length && (images[0].full || images[0].thumb)) ||
-      (coverImg.originUrl || coverImg.url || "")),
+      (images.length && (images[0].full || images[0].thumb)) || coverFullUrl),
+    coverW, coverH,
     coverColor: htmlFile.coverImageDominantColor || "",
     htmlUrl, htmlCode,
     notice: card.notice || "",
@@ -611,11 +676,91 @@ function parseHashtag(raw) {
 // 官方 Notification：{ id, notificationType, momentId, commentId,
 //   happenedTime, readTime, fromUsers[] }
 // ⚠️ fromUsers 是 userId 字符串数组，昵称从响应里的 users[] 查
+// 通知响应里的 moments[] 是简化版 Moment，抽出「所在帖子」与封面。
+// 封面可能来自 content.media.images[0]、coverImage，或网页帖 chatShareCard.htmlFile.coverImage
+function notifMoment(mm) {
+  if (!mm || typeof mm !== "object") return null;
+  const ct = mm.content || {};
+  const media = ct.media || {};
+  const imgs = Array.isArray(media.images) ? media.images : [];
+  const first = imgs.find(x => imageUrlOf(x, IMG_THUMB_KEYS)) || null;
+  const card = mm.chatShareCard || {};
+  const hf = card.htmlFile || {};
+  const objs = momentCoverObjs(mm);
+  const fromImg = first ? imageUrlOf(first, IMG_THUMB_KEYS) : "";
+  const fromCover = firstImageUrl(objs, IMG_THUMB_KEYS);
+  return {
+    id: String(mm.id || ""),
+    title: String(ct.title || mm.title || "").replace(/\s+/g, " ").trim(),
+    excerpt: String(ct.excerpt || ct.text || "").replace(/\s+/g, " ").trim(),
+    cover: fromImg || fromCover,
+    coverFull: (first ? imageUrlOf(first, IMG_FULL_KEYS) : "")
+      || firstImageUrl(objs, IMG_FULL_KEYS),
+    isHtml: !!(hf.cdnUrl || imageUrlOf(hf.coverImage, IMG_THUMB_KEYS)
+      || (card.imageList && card.imageList.items && card.imageList.items.length)),
+  };
+}
+
+// 拆「你的评论」/「TA 的回复」。
+// commentId 指向触发通知的那条评论；顺着 repliedComment.id / rootComment.id 找回
+// 被回复的那条，再反向找「谁回复了它」。
+// ⚠️ comments[] 是整批通知共用的，绝不能全局扫，必须只走本条通知的关联链。
+function notifCommentPair(n, lut) {
+  const cs = lut.comments || {};
+  const trigger = cs[String(n.commentId || "")] || null;
+  if (!trigger) return { mine: "", theirs: "", label: "" };
+
+  const me = myId();
+  const type = n.notificationType || n.type || "";
+  const fromIds = new Set((Array.isArray(n.fromUsers) ? n.fromUsers : []).map(x =>
+    typeof x === "string" ? x
+      : (x && (x.userId || (x.userBase && x.userBase.userId))) || ""
+  ).filter(Boolean));
+  const isMine = (c) => !!(c && me && c.authorId && c.authorId === me);
+  const byId = (id) => id ? cs[String(id)] : null;
+  const related = [byId(trigger.repliedId), byId(trigger.rootId)]
+    .filter(c => c && c.id !== trigger.id);
+  // 反向找「谁回复了 trigger」：多个通知共用 comments[]，只认作者是本条触发者的
+  const backlinks = Object.keys(cs).map(k => cs[k]).filter(c =>
+    c && c.id !== trigger.id &&
+    (c.repliedId === trigger.id || c.rootId === trigger.id) &&
+    fromIds.has(c.authorId));
+  const pool = related.concat(backlinks);
+
+  let mine = "", theirs = "";
+  if (type === "NOTIFICATION_TYPE_UP_COMMENT") {
+    // 赞了你的评论：commentId 就是你的评论
+    mine = trigger.text;
+  } else if (type === "NOTIFICATION_TYPE_COMMENT_MOMENT") {
+    // 评论了你的动态：commentId 是 TA 的评论
+    theirs = trigger.text;
+  } else if (isMine(trigger)) {
+    // 少数服务端把 commentId 指成被回复的原评论
+    mine = trigger.text;
+    const ta = pool.find(c => !isMine(c));
+    if (ta) theirs = ta.text;
+  } else {
+    theirs = trigger.text;
+    const my = pool.find(c => isMine(c))
+      || pool.find(c => c && c.id === trigger.repliedId) || null;
+    if (my) mine = my.text;
+  }
+  // 简化 comment 缺作者字段时按类型兜底，绝不凭空造文本
+  if (!mine && !theirs) {
+    if (type === "NOTIFICATION_TYPE_UP_COMMENT") mine = trigger.text;
+    else theirs = trigger.text;
+  }
+  return {
+    mine,
+    theirs,
+    label: type === "NOTIFICATION_TYPE_COMMENT_MOMENT" ? "TA 评论" : "TA 回复",
+  };
+}
+
 function parseNotification(raw, idx) {
   const n = (raw && (raw.notification || raw)) || {};
   const lut = idx || {};
   const usersById = lut.users || {};
-  const cmtsById = lut.comments || {};
 
   const ids = (Array.isArray(n.fromUsers) ? n.fromUsers : []).map(x =>
     typeof x === "string" ? x : (x && (x.userId || (x.userBase && x.userBase.userId))) || ""
@@ -624,6 +769,8 @@ function parseNotification(raw, idx) {
   const firstId = ids[0] || "";
   const ub = usersById[String(firstId)] || null;
   const name = ub ? (ub.name || "") : "";
+  const mm = notifMoment((lut.moments || {})[String(n.momentId)]);
+  const pair = notifCommentPair(n, lut);
 
   return {
     id: n.id || "",
@@ -636,12 +783,15 @@ function parseNotification(raw, idx) {
     avatar: ub ? ((ub.avatarImage && (ub.avatarImage.url || ub.avatarImage.thumbnailUrl)) || "") : "",
     momentId: n.momentId || "",
     commentId: n.commentId || "",
-    commentText: cmtsById[String(n.commentId)] || "",
-    momentTitle: (() => {
-      const mm = (lut.moments || {})[String(n.momentId)];
-      if (!mm) return "";
-      return (mm.content && mm.content.title) || mm.title || "";
-    })(),
+    commentText: pair.theirs || pair.mine || "",
+    myComment: pair.mine,
+    theirComment: pair.theirs,
+    theirLabel: pair.label,
+    momentTitle: mm ? mm.title : "",
+    momentExcerpt: mm ? mm.excerpt : "",
+    momentCover: mm ? mm.cover : "",
+    momentCoverFull: mm ? mm.coverFull : "",
+    momentIsHtml: mm ? mm.isHtml : false,
     time: n.happenedTime || n.time || "",
     read: !!n.readTime,
     raw: n,
@@ -658,14 +808,27 @@ function buildNotifIndex(d) {
     if (id) users[String(id)] = base;
   });
 
+  // 保留完整评论对象（作者 + repliedComment / rootComment 关系），
+  // 不能只存文本，否则「你的评论」和「TA 的回复」分不开
   const cmts = Object.create(null);
   (Array.isArray(d && d.comments) ? d.comments : []).forEach(c => {
     if (!c) return;
     const cc = c.comment || c;
-    const id = cc.id || c.id || "";
+    const id = String(cc.id || c.id || "");
     if (!id) return;
-    const txt = (cc.content && cc.content.text) || cc.text || "";
-    if (txt) cmts[String(id)] = txt;
+    const a = cc.author || {};
+    const b = a.userBase || a;
+    const rc = cc.repliedComment || {};
+    const rt = cc.rootComment || {};
+    cmts[id] = {
+      id,
+      text: (cc.content && cc.content.text) || cc.text || "",
+      authorId: String(b.userId || a.userId || ""),
+      authorName: String(b.name || a.name || ""),
+      momentId: String(cc.momentId || ""),
+      repliedId: String(rc.id || ""),
+      rootId: String(rt.id || ""),
+    };
   });
 
   const moms = Object.create(null);
@@ -747,7 +910,7 @@ function cardHtml(p, showRaw) {
     }
   } else if (p.cover) {
     const full = p.coverFull || p.cover;
-    cover = `<div class="c-cover"${p.coverColor ? ` style="background:${esc(p.coverColor)}"` : ""}
+    cover = `<div class="c-cover"
          data-img="${esc(full)}" title="点击查看完整封面">
          <img src="${esc(p.cover)}" loading="lazy" alt=""
               referrerpolicy="no-referrer"
@@ -822,11 +985,12 @@ function tileCover(p, text) {
   // 竖版封面；有原图尺寸时按真实比例（限幅），高度自然参差 → 错落
   let ar = 0.75;                                     // 3:4 竖屏
   if (im && im.w > 0 && im.h > 0) ar = Math.max(0.62, Math.min(1.45, im.w / im.h));
+  else if (src && p.coverW > 0 && p.coverH > 0)
+    ar = Math.max(0.62, Math.min(1.45, p.coverW / p.coverH));   // 网页封面尺寸
   else if (!src) ar = 0.92;                          // 纯文字封面稍矮
-  const bg = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(p.coverColor || "")
-    ? p.coverColor : "";
   const badge = cnt > 1 ? cnt + " 图"
-    : (p.htmlUrl || p.htmlCode ? "网页" : (cnt === 1 ? "图片" : "文字"));
+    : (p.isImagePost ? "图片"
+      : ((p.isWebPost || p.isChatPost) ? "网页" : "文字"));
   const inner = src
     ? `<img src="${esc(src)}" loading="lazy" alt="" referrerpolicy="no-referrer"
          onerror="this.style.visibility='hidden'">`
@@ -834,7 +998,7 @@ function tileCover(p, text) {
   // 文字封面本身就是内容，右上角标会压住大字，干脆不显示
   const badgeHtml = src ? `<span class="t-badge">${esc(badge)}</span>` : "";
   return `<div class="t-cover${src ? "" : " text"}" data-ar="${ar.toFixed(3)}"
-      style="aspect-ratio:${ar.toFixed(3)}${bg ? `;background:${bg}` : ""}">
+      style="aspect-ratio:${ar.toFixed(3)}">
       ${inner}${badgeHtml}</div>`;
 }
 
@@ -957,24 +1121,84 @@ function hashtagRowHtml(h) {
   </div>`;
 }
 
+function notifBadge(type) {
+  const map = {
+    NOTIFICATION_TYPE_REPLY_COMMENT: "回复评论",
+    NOTIFICATION_TYPE_UP_COMMENT: "赞了评论",
+    NOTIFICATION_TYPE_COMMENT_MOMENT: "评论动态",
+    NOTIFICATION_TYPE_UP_MOMENT: "赞了动态",
+    NOTIFICATION_TYPE_FAVORITE: "收藏",
+    NOTIFICATION_TYPE_FOLLOW: "关注",
+    NOTIFICATION_TYPE_MY_KIMI: "提到了你",
+  };
+  return map[type] || "";
+}
+
 function notifHtml(n) {
   const who = n.userName || (n.shortId ? "用户 " + n.shortId : "未知");
   const act = notifAction(n.type);
+  const badge = notifBadge(n.type);
   const more = n.userCount > 1 ? `<span class="n-more">等 ${n.userCount} 人</span>` : "";
   const mid = n.momentId || "";
-  const mom = n.momentTitle
-    ? `<div class="n-mom"><span class="n-mom-k">我的动态</span>${esc(n.momentTitle)}</div>`
+  const badgeHtml = badge ? `<span class="n-badge">${esc(badge)}</span>` : "";
+  const when = `<span class="n-when">${esc(fmtTime(n.time))}${n.read ? "" : " · 未读"}</span>`;
+
+  // 「你的评论：」引用块；「TA 回复：」正文行
+  const quote = n.myComment
+    ? `<div class="n-quote"><span class="n-k">你的评论：</span>`
+      + `<span class="n-q">${esc(tileCut(n.myComment, 120))}</span></div>`
     : "";
-  const txt = n.commentText ? `<div class="n-txt">${esc(n.commentText)}</div>` : "";
+  const reply = n.theirComment
+    ? `<div class="n-reply"><span class="n-k">${esc(n.theirLabel || "TA 回复")}：</span>`
+      + `${esc(tileCut(n.theirComment, 160))}</div>`
+    : "";
+  // 老数据兜底：既没拆出你的评论也没拆出 TA 回复，但确实有评论文本
+  const legacy = (!n.myComment && !n.theirComment && n.commentText)
+    ? `<div class="n-txt">${esc(tileCut(n.commentText, 160))}</div>` : "";
+
+  // 帖子标题/摘要：优先标题，其次正文摘要
+  const momText = tileCut(n.momentTitle || n.momentExcerpt, 40);
+  const hasCover = !!n.momentCover;
+  // 没有封面时标题摘要交给右侧方块承载，左侧不再重复一行
+  const mom = (mid && hasCover)
+    ? `<div class="n-mom"><span class="n-mom-k">所在帖子</span>`
+      + `${esc(momText || "动态 #" + mid)}</div>`
+    : "";
+  const metaBits = [];
+  if (mid) metaBits.push(`动态 #${esc(mid)}`);
+  if (n.commentId) metaBits.push(`评论 #${esc(n.commentId)}`);
+  const meta = metaBits.length
+    ? `<div class="n-meta">${metaBits.join('<span class="n-dot">·</span>')}</div>` : "";
+
+  // 帖子封面（右侧）：有图显示图；没图显示标题/摘要文字（纯黑白底）；
+  // 连标题摘要都没有时才退化成图标占位。网页帖标「网页」，图片帖标「图片」。
+  const tag = n.momentIsHtml ? "网页" : (hasCover ? "图片" : "");
+  const coverInner = hasCover
+    ? `<img src="${esc(n.momentCover)}" loading="lazy" alt=""
+          referrerpolicy="no-referrer"
+          onerror="this.style.visibility='hidden'">`
+    : (momText
+      ? `<span class="n-cover-txt">${esc(momText)}</span>`
+      : (mid ? `<span class="n-cover-txt">动态 #${esc(mid)}</span>`
+             : `<i class="si si-file-text"></i>`));
+  const cover = mid
+    ? `<div class="n-cover${hasCover ? "" : " text"}">
+         ${coverInner}
+         ${tag ? `<span class="n-cover-tag">${esc(tag)}</span>` : ""}
+       </div>`
+    : "";
+
   return `<div class="n-row${n.read ? "" : " unread"}" data-nid="${esc(n.id)}"
             data-uid="${esc(n.userId)}" data-name="${esc(who)}"
             ${mid ? `data-mid="${esc(mid)}"` : ""}>
     ${avatarHtml(who, n.avatar, "sm")}
     <div class="n-main">
-      <div class="n-top"><b>${esc(who)}</b>${more}<span class="n-act">${esc(act)}</span></div>
-      ${mom}${txt}
-      <div class="n-time">${esc(fmtTime(n.time))}${n.read ? "" : " · 未读"}</div>
+      <div class="n-top"><b>${esc(who)}</b>${more}${badgeHtml}${when}</div>
+      <div class="n-act-line">${esc(act)}</div>
+      ${quote}${reply}${legacy}
+      ${mom}${meta}
     </div>
+    ${cover}
     ${rawBlock(n.raw, "原始 JSON")}
   </div>`;
 }
@@ -1012,9 +1236,11 @@ async function loadPage(key, fetcher, renderer, opts = {}) {
       st.items = st.items.concat(items);
       if (active()) {
         if (renderer === tileHtml) {
-          wallRender(box(), items.map(tileHtml).join(""), true);
+          // 必须用箭头函数：Array.map 会把索引当第二个参数传给 tileHtml(p, showRaw)，
+          // 直接写 .map(tileHtml) 会让第 2 张起每张都多出「原始 JSON」折叠块
+          wallRender(box(), items.map(p => tileHtml(p)).join(""), true);
         } else {
-          box().insertAdjacentHTML("beforeend", items.map(renderer).join(""));
+          box().insertAdjacentHTML("beforeend", items.map(x => renderer(x)).join(""));
         }
         bindDynamic(); bindRawToggle();
       }
@@ -1042,9 +1268,9 @@ function renderItems(items, renderer, emptyMsg, container) {
     return;
   }
   if (renderer === tileHtml) {
-    wallRender(box, items.map(tileHtml).join(""), false);
+    wallRender(box, items.map(p => tileHtml(p)).join(""), false);
   } else {
-    box.innerHTML = items.map(renderer).join("");
+    box.innerHTML = items.map(x => renderer(x)).join("");
   }
   bindDynamic();
   bindRawToggle();
@@ -1350,18 +1576,18 @@ async function fillNotifNames() {
     if (!u) return;
     n.userName = u.name || "";
     n.avatar = u.avatar || n.avatar;
-    let row = null;
-    if (window.CSS && CSS.escape) {
-      row = document.querySelector(`#view .n-row[data-uid="${CSS.escape(n.userId)}"]`);
-    } else {
-      row = Array.from(document.querySelectorAll("#view .n-row"))
-        .find(el => el.dataset.uid === n.userId);
-    }
-    if (!row) return;
-    const b = row.querySelector(".n-top b");
-    if (b && n.userName) b.textContent = n.userName;
-    const img = row.querySelector("img");
-    if (img && n.avatar) img.src = n.avatar;
+    // 同一个用户可能在多条通知里出现，全部更新，别只改到第一条
+    const rows = (window.CSS && CSS.escape)
+      ? Array.from(document.querySelectorAll(`#view .n-row[data-uid="${CSS.escape(n.userId)}"]`))
+      : Array.from(document.querySelectorAll("#view .n-row"))
+        .filter(el => el.dataset.uid === n.userId);
+    rows.forEach(row => {
+      const b = row.querySelector(".n-top b");
+      if (b && n.userName) b.textContent = n.userName;
+      // 只改头像，不能命中右侧的帖子封面
+      const img = row.querySelector(".avatar img");
+      if (img && n.avatar) img.src = n.avatar;
+    });
   });
 }
 
@@ -1750,7 +1976,8 @@ async function viewMoment(id) {
       <button id="cmtSend">发送</button>
     </div>
     <div class="sec-hd">相似动态</div>
-    <div id="simList"><div class="empty" style="padding:14px 0">—</div></div>`;
+    <div id="simList"><div class="empty" style="padding:14px 0">—</div></div>
+    <div id="simMore"></div>`;
 
   bindWebFrame(p);
   bindRawToggle();
@@ -1833,27 +2060,162 @@ function bindRawToggle() {
   });
 }
 
+// ── 相似动态分页 ───────────────────────────────────────────
+// 接口：ListSimilarMoments(momentId, pageSize, pageToken) → { items, nextPageToken }
+// 之前只读第一页就丢掉 nextPageToken，永远只有 10 条且没有任何翻页入口。
+// 现在按 momentId 累计已加载项与游标：按钮手动翻 + 滚到底自动续，
+// 重进同一详情（点相似卡片再返回）直接重绘缓存，不掉回第一页。
+const SIM_PAGE_SIZE = 10;
+const SIM_MAX_PAGES = 20;          // 兜底上限，防服务端 token 异常时无限翻
+const simStates = Object.create(null);
+
+function simState(id) {
+  if (!simStates[id]) {
+    simStates[id] = { id, items: [], token: "", page: 0,
+      loading: false, done: false, error: "" };
+    // 别让缓存无限涨
+    const keys = Object.keys(simStates);
+    if (keys.length > 40) delete simStates[keys[0]];
+  }
+  return simStates[id];
+}
+
+function simCardsHtml(items) {
+  return items.map(p => tileHtml(p, true)).join("");
+}
+
+/** 重绘整面墙（首屏 / 返回恢复） */
+function simRenderAll(box, st) {
+  if (!st.items.length) {
+    wallReset(box);
+    box.innerHTML = `<div class="empty" style="padding:14px 0">没有相似推荐</div>`;
+    return;
+  }
+  wallRender(box, simCardsHtml(st.items), false);
+  bindDynamic();
+  bindRawToggle();
+}
+
+/** 只在「当前仍停在这个详情页」时才返回有效容器。
+ *  请求在途时用户可能切到别的动态又返回，DOM 已被重建；
+ *  若用调用时的闭包 box，会写到 detached 节点上，页面永远停在「—」。 */
+function simLiveBox(id) {
+  const r = S.route;
+  if (!r || r.view !== "moment" || r.id !== id) return null;
+  return $("#simList") || null;
+}
+
+/** 同步「加载更多 / 加载中 / 重试 / 已加载全部」。
+ *  复用同一个 button 节点只改文案，别用 innerHTML 重建：
+ *  自动续页会刷新状态，重建 DOM 会让正在进行的点击落空。 */
+function simSyncMore(st) {
+  const wrap = $("#simMore");
+  if (!wrap) return;
+  let b = wrap.querySelector("button");
+  let end = wrap.querySelector(".sim-end");
+  const needBtn = st.loading || !!st.error || (!st.done && !!st.token);
+
+  if (!needBtn) {
+    if (b) b.remove();
+    if (!end) {
+      end = document.createElement("div");
+      end.className = "sim-end";
+      wrap.appendChild(end);
+    }
+    end.textContent = st.items.length
+      ? `已显示全部 ${st.items.length} 条相似动态` : "";
+    return;
+  }
+
+  if (end) end.remove();
+  if (!b) {
+    b = document.createElement("button");
+    b.className = "sim-more";
+    wrap.appendChild(b);
+  }
+  b.className = "sim-more" + (st.error ? " retry" : "");
+  b.disabled = st.loading;
+  b.textContent = st.loading ? "加载中…"
+    : st.error ? "加载失败，点此重试"
+    : "加载更多相似动态";
+  // loading 时 disabled，error / more 都走同一入口
+  b.onclick = st.loading ? null : () => simFetchPage(st.id, false);
+}
+
+async function simFetchPage(id, first) {
+  const st = simState(id);
+  if (st.loading || st.done) return;
+  st.loading = true;
+  st.error = "";
+  if (simLiveBox(id)) simSyncMore(st);
+
+  try {
+    const body = { momentId: id, pageSize: SIM_PAGE_SIZE };
+    if (st.token) body[PT] = st.token;
+    const d = await read("moment.v1.MomentService/ListSimilarMoments", body);
+    const raw = pickList(d, "moment.v1.MomentService/ListSimilarMoments");
+    const items = raw.map(parseMoment).filter(x => x.id);
+
+    // 分页边界常返重复项，按 id 去重
+    const seen = new Set(st.items.map(x => x.id));
+    const fresh = items.filter(x => !seen.has(x.id));
+    fresh.forEach(x => { S.cache[x.id] = x; });
+
+    const next = String(d[NPT] || "");
+    const badToken = !!next && next === st.token;     // token 自指 → 停
+    const hitCap = st.page + 1 >= SIM_MAX_PAGES;
+    const exhausted = !next || badToken || hitCap || raw.length === 0;
+
+    st.items = st.items.concat(fresh);
+    st.page += 1;
+    st.token = exhausted ? "" : next;
+    st.done = exhausted;
+
+    // 渲染时按当前路由重取容器：切走了就只留缓存，返回时由 loadSimilar 重绘
+    const live = simLiveBox(id);
+    if (!live) return;
+    if (!st.items.length) {
+      wallReset(live);
+      live.innerHTML = `<div class="empty" style="padding:14px 0">没有相似推荐</div>`;
+    } else if (first) {
+      simRenderAll(live, st);
+    } else if (fresh.length) {
+      // append：沿用现有列，已有卡片不挪位置、编号连续
+      wallRender(live, simCardsHtml(fresh), true);
+      bindDynamic();
+      bindRawToggle();
+    }
+  } catch (e) {
+    st.error = (e && e.message) || "加载失败";
+  } finally {
+    st.loading = false;
+    if (simLiveBox(id)) simSyncMore(st);
+  }
+}
+
 async function loadSimilar(id) {
   const box = $("#simList");
   if (!box) return;
-  try {
-    const d = await read("moment.v1.MomentService/ListSimilarMoments", { momentId: id, pageSize: 10 });
-    const items = pickList(d, "moment.v1.MomentService/ListSimilarMoments")
-      .map(parseMoment).filter(x => x.id);
-    items.forEach(x => { S.cache[x.id] = x; });
-    wallReset(box);
-    if (!items.length) {
-      box.innerHTML = `<div class="empty" style="padding:14px 0">没有相似推荐</div>`;
-      return;
-    }
-    // 与信息流同款瀑布小卡片：#simList 自己成墙，不影响详情页主体宽度
-    wallRender(box, items.map(p => tileHtml(p, true)).join(""), false);
-    bindDynamic();
-    bindRawToggle();
-  } catch (e) {
-    wallReset(box);
-    box.innerHTML = `<div class="empty" style="padding:14px 0">—</div>`;
+  const st = simState(id);
+  // 已加载过 → 直接重绘全部（含已翻到的页数），不重复请求
+  if (st.items.length || st.done) {
+    simRenderAll(box, st);
+    simSyncMore(st);
+    return;
   }
+  // 若同一 id 的请求仍在途，simFetchPage 会立即返回；
+  // 但它完成时按 simLiveBox 渲染到当前 DOM，所以不会卡在空态
+  await simFetchPage(id, true);
+}
+
+/** 详情页滚到相似动态附近时自动续一页（和按钮共用 loading 锁） */
+function simMaybeMore(id) {
+  const st = simStates[id];
+  const box = simLiveBox(id);
+  if (!st || !box || st.loading || st.done || st.error || !st.token) return;
+  const rect = box.getBoundingClientRect();
+  if (rect.bottom > window.innerHeight + 500) return;   // 还没滚到这一区
+  simFetchPage(id, false);
 }
 
 // ══════════════════════════════════════════
@@ -2739,12 +3101,15 @@ function parseHash() {
   return { view: "feed", key: "feed" };
 }
 
+// 底部 tab 的「归属」：只有真正进入某个主 tab 页时才更新。
+// 详情页 / 用户主页 / 话题页 / 发文页等非 tab 页沿用最近一次的主 tab，
+// 否则从「关注流 / 我 / 通知」点开帖子，指示会被硬映射回「推荐」。
+const MAIN_TABS = new Set(["feed", "mine", "search", "notify", "me"]);
+let mainTab = "feed";   // 冷启动直接进详情页时的兜底
+
 function syncTab(view) {
-  const map = {
-    moment: "feed", user: "feed", follows: "feed", hashtag: "feed",
-  };
-  const v = map[view] || view;
-  $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === v));
+  if (MAIN_TABS.has(view)) mainTab = view;
+  $$(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === mainTab));
 }
 
 // 列表滚动位置存在哪个 state 上：路由 key 未必等于列表 key
@@ -2836,6 +3201,8 @@ window.addEventListener("scroll", () => {
   if (!S.route) return;
   const r = S.route;
   const V = r.view;
+  // 详情页不走下面那套列表续加载，单独管「相似动态」的分页
+  if (V === "moment") { simMaybeMore(r.id); return; }
   if (V !== "feed" && V !== "mine" && V !== "notify"
       && V !== "search" && V !== "user" && V !== "follows") return;
 

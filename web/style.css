@@ -35,9 +35,10 @@
   /* 骨架屏 */
   --sk-1:#eeeeee;
   --sk-2:#f5f5f5;
-  /* 头像渐变 */
-  --avatar-a:#4c6ef5;
-  --avatar-b:#7950f2;
+  /* 兜底/占位：纯白底 + 纯黑字（深色下反过来），不再用蓝紫渐变 */
+  --fb-bg:#ffffff;
+  --fb-tx:#000000;
+  --fb-line:rgba(0,0,0,.14);
   /* toast */
   --toast-bg:rgba(0,0,0,.85);
   --toast-tx:#ffffff;
@@ -83,6 +84,10 @@
   /* 深色下高光对比要压低：暗背景里同样的亮度跃升会显得刺眼（爆闪感） */
   --sk-1:#1e222a;
   --sk-2:#252a33;
+
+  --fb-bg:#000000;
+  --fb-tx:#ffffff;
+  --fb-line:rgba(255,255,255,.18);
 
   --toast-bg:rgba(238,241,245,.94);
   --toast-tx:#12141a;
@@ -170,7 +175,7 @@ body{
 .c-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}
 .avatar{
   width:34px;height:34px;border-radius:50%;flex:none;overflow:hidden;
-  background:linear-gradient(135deg,var(--avatar-a),var(--avatar-b));color:#fff;
+  background:var(--fb-bg);color:var(--fb-tx);border:1px solid var(--fb-line);
   display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;
 }
 .avatar img{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}
@@ -204,7 +209,7 @@ body{
 
 /* 网页封面：正方形 1:1 */
 .c-cover{
-  margin:9px auto 0;border-radius:10px;overflow:hidden;background:var(--panel-2);
+  margin:9px auto 0;border-radius:10px;overflow:hidden;background:var(--fb-bg);
   aspect-ratio:1/1;width:100%;max-width:300px;cursor:zoom-in;position:relative;
 }
 .c-cover img{width:100%;height:100%;object-fit:cover;display:block}
@@ -280,8 +285,8 @@ body{
 }
 .gate-box{background:var(--card);border-radius:16px;max-width:420px;width:100%;overflow:hidden}
 .gate-box h2{
-  margin:0;padding:15px 20px;background:linear-gradient(135deg,#4c6ef5,#7950f2);
-  color:#fff;font-size:16px;
+  margin:0;padding:15px 20px;background:var(--fb-bg);color:var(--fb-tx);
+  border-bottom:1px solid var(--fb-line);font-size:16px;
 }
 .gate-box h2 i{margin-right:6px}
 #gateStep{padding:18px 20px}
@@ -536,32 +541,78 @@ pre.raw{
 
 /* ══════════════ 通知 ══════════════ */
 .n-row{
-  display:flex;gap:10px;background:var(--card);border:1px solid var(--card-line);
+  display:flex;gap:10px;align-items:flex-start;
+  background:var(--card);border:1px solid var(--card-line);
   border-radius:12px;padding:11px 13px;margin-bottom:9px;cursor:pointer;
   transition:border-color .15s,background-color .15s;flex-wrap:wrap;
 }
 .n-row.unread{background:var(--pri-bg);border-color:var(--pri-line)}
 .n-row:hover{border-color:var(--pri)}
 .n-main{flex:1;min-width:0}
-.n-top{font-size:13.5px;color:var(--txt);line-height:1.5}
-.n-top b{font-weight:700;margin-right:5px}
-.n-more{font-size:12px;color:var(--sub);margin-right:5px}
-.n-act{color:var(--txt)}
+.n-top{
+  display:flex;align-items:center;gap:5px;flex-wrap:wrap;
+  font-size:13.5px;color:var(--txt);line-height:1.5;
+}
+.n-top b{font-weight:700}
+.n-more{font-size:12px;color:var(--sub)}
+.n-badge{
+  font-size:10.5px;line-height:1.6;padding:0 7px;border-radius:8px;
+  background:var(--pri-bg);color:var(--pri);font-weight:600;white-space:nowrap;
+}
+.n-when{margin-left:auto;font-size:11.5px;color:var(--sub);white-space:nowrap}
+.n-act-line{font-size:13px;color:var(--txt-2);margin-top:3px}
+.n-k{color:var(--sub);font-size:12px;white-space:nowrap}
+/* 「你的评论：」引用胶囊 */
+.n-quote{margin-top:6px;display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap}
+.n-q{
+  background:var(--pri-bg);color:var(--pri);border-radius:8px;padding:2px 9px;
+  font-size:12.5px;font-weight:600;word-break:break-word;min-width:0;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+/* 「TA 回复：」正文 */
+.n-reply{
+  margin-top:5px;font-size:13px;color:var(--txt);line-height:1.6;word-break:break-word;
+}
 .n-mom{
-  font-size:12.5px;color:var(--sub);margin-top:4px;
+  font-size:12.5px;color:var(--sub);margin-top:7px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .n-mom-k{color:var(--sub-2);margin-right:5px}
 .n-mom-k::after{content:"：";color:var(--line-2)}
+.n-meta{font-size:11px;color:var(--sub-2);margin-top:4px;word-break:break-all}
+.n-dot{margin:0 6px;color:var(--line-2)}
 .n-txt{
   font-size:13px;color:var(--txt-2);margin-top:4px;padding-left:9px;
   border-left:2px solid var(--line);line-height:1.5;
   display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
 }
-.n-time{font-size:11.5px;color:var(--sub);margin-top:5px}
+/* 右侧帖子封面 */
+.n-cover{
+  flex:none;width:84px;height:84px;border-radius:9px;overflow:hidden;position:relative;
+  background:var(--fb-bg);border:1px solid var(--fb-line);
+  display:flex;align-items:center;justify-content:center;color:var(--fb-tx);
+}
+.n-cover img{width:100%;height:100%;object-fit:cover;display:block}
+/* 没有封面：纯黑白底，直接把帖子标题/摘要写进方块里 */
+.n-cover.text{padding:8px 7px}
+.n-cover-txt{
+  font-size:11px;line-height:1.5;font-weight:600;color:var(--fb-tx);
+  text-align:center;word-break:break-word;width:100%;
+  display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
+}
+.n-cover.text i{font-size:22px;opacity:.65}
+.n-cover-tag{
+  position:absolute;left:0;right:0;bottom:0;
+  font-size:9.5px;line-height:1.7;text-align:center;color:#fff;
+  background:rgba(0,0,0,.5);
+}
 /* 通知行内的原始 JSON：换行占满 */
 .n-row .raw-toggle{flex-basis:100%;margin-top:2px}
 .n-row .raw{flex-basis:100%;max-height:280px}
+
+@media(max-width:520px){
+  .n-cover{width:64px;height:64px}
+}
 
 /* ══════════════ 弹出菜单 ══════════════ */
 .kmenu{
@@ -796,15 +847,15 @@ pre.raw{
 
 .t-cover{
   position:relative;width:100%;aspect-ratio:3/4;overflow:hidden;
-  background:var(--panel-2);display:flex;align-items:center;justify-content:center;
+  background:var(--fb-bg);display:flex;align-items:center;justify-content:center;
 }
 .t-cover img{width:100%;height:100%;object-fit:cover;display:block}
 .t-cover.text{
   padding:16px 14px;align-items:center;justify-content:center;text-align:center;
-  background:linear-gradient(150deg,var(--pri-bg),var(--panel-2));
+  background:var(--fb-bg);
 }
 .t-cover-txt{
-  font-size:15px;line-height:1.6;font-weight:700;color:var(--txt-2);
+  font-size:15px;line-height:1.6;font-weight:700;color:var(--fb-tx);
   word-break:break-word;
   display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
 }
@@ -830,6 +881,18 @@ pre.raw{
   margin-top:3px;font-size:11.5px;line-height:1.55;color:var(--sub);word-break:break-word;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
 }
+/* 详情页「相似动态」分页：加载更多 / 加载中 / 重试 / 结束 */
+#simMore{text-align:center;padding:4px 0 2px}
+.sim-more{
+  display:inline-block;padding:8px 20px;border-radius:999px;cursor:pointer;
+  border:1px solid var(--line);background:var(--card);color:var(--txt-2);
+  font:inherit;font-size:12.5px;transition:border-color .15s,color .15s;
+}
+.sim-more:hover:not(:disabled){border-color:var(--txt);color:var(--txt)}
+.sim-more:disabled{opacity:.55;cursor:default}
+.sim-more.retry{color:var(--red);border-color:var(--red-bg)}
+.sim-end{font-size:11.5px;color:var(--sub);padding:10px 0 2px}
+
 /* 详情页「相似动态」小卡片里的原始 JSON：压小，别把窄列撑爆 */
 .t-raw{padding:0 10px 9px}
 .t-raw .raw-toggle{margin-top:0;font-size:10.5px}
