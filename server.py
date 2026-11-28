@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Kimi 发现页（本地自建）— 后端服务
+Kimi发现页 — 后端服务
 =================================
 
 零依赖，只用 Python 标准库。Python 3.6+ 直接跑。
@@ -18,7 +18,8 @@ Kimi 发现页（本地自建）— 后端服务
 
 用法：
     python3 server.py
-    然后浏览器打开 http://127.0.0.1:8787
+    启动后自动打开 http://127.0.0.1:8787
+    控制台平时只输出「凭证刷新」日志，其余一律静默
 """
 
 import json
@@ -48,10 +49,6 @@ AUTH_HOST = "https://auth.kimi.com"
 AUTH_PREFIX = "api"
 
 PORT = 8787
-
-# 网络异常是否打印堆栈。浏览器刷新/关标签页会提前断开连接，
-# 属正常现象，默认静默；想排查网络问题就把它设成 True。
-DEBUG_NET = os.environ.get("KIMI_DEBUG_NET") == "1"
 
 # 允许转发的服务白名单。
 # 凭证是完整的账号凭证，万一网页被恶意脚本利用，也不该能去打账号/支付类接口。
@@ -177,13 +174,11 @@ class Cred:
                 self.session_id = d["sessionId"]
             if d.get("deviceId"):
                 self.device_id = d["deviceId"]
-            if self.access:
-                print("[凭证] 已恢复，剩余 %.0f 分钟"
-                      % max(0.0, (self.expire_at - time.time()) / 60))
+            # 控制台只留「凭证刷新」日志，恢复/读取结果一律静默
         except FileNotFoundError:
             pass
-        except Exception as e:
-            print("[凭证] 读取失败：%s" % e)
+        except Exception:
+            pass
 
     def save(self, access=None, refresh=None):
         if access is not None:
@@ -286,20 +281,25 @@ def upload_image(name, raw, mime, width, height):
 
 
 def do_refresh():
-    """用 refresh token 换新的 access token"""
+    """用 refresh token 换新的 access token。
+    这是全进程唯一允许的控制台输出：刷新成功 / 刷新失败各一行。"""
     with LOCK:
-        if not CRED.refresh:
-            raise RuntimeError("没有 refresh token，请重新去官网取一次")
-        url = "%s/%s/account.gateway.v1.AuthService/RefreshToken" % (AUTH_HOST, AUTH_PREFIX)
-        h = dict(DEVICE_HEADERS)
-        h.pop("authorization", None)
-        status, text = http_post(url, {"refreshToken": CRED.refresh}, h)
-        if status != 200:
-            raise RuntimeError("刷新失败 HTTP %s：%s" % (status, text[:200]))
-        d = json.loads(text)
-        CRED.save(d.get("accessToken"), d.get("refreshToken") or CRED.refresh)
-        print("[凭证] 已刷新，剩余 %.0f 分钟"
-              % max(0.0, (CRED.expire_at - time.time()) / 60))
+        try:
+            if not CRED.refresh:
+                raise RuntimeError("没有 refresh token，请重新去官网取一次")
+            url = "%s/%s/account.gateway.v1.AuthService/RefreshToken" % (AUTH_HOST, AUTH_PREFIX)
+            h = dict(DEVICE_HEADERS)
+            h.pop("authorization", None)
+            status, text = http_post(url, {"refreshToken": CRED.refresh}, h)
+            if status != 200:
+                raise RuntimeError("刷新失败 HTTP %s：%s" % (status, text[:200]))
+            d = json.loads(text)
+            CRED.save(d.get("accessToken"), d.get("refreshToken") or CRED.refresh)
+            print("[凭证] 已刷新，剩余 %.0f 分钟"
+                  % max(0.0, (CRED.expire_at - time.time()) / 60), flush=True)
+        except Exception as e:
+            print("[凭证] 刷新失败：%s" % e, flush=True)
+            raise
 
 
 def api_call(method, body, retry=True):
@@ -498,9 +498,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self._broken = True
         except Exception as e:
-            if DEBUG_NET:
-                import traceback
-                traceback.print_exc()
+            # 异常信息走 HTTP 响应，控制台仍然只留凭证刷新日志
             try:
                 self._send(500, {"ok": False, "msg": "服务端异常：%s" % e})
             except Exception:
@@ -547,7 +545,7 @@ class Handler(BaseHTTPRequestHandler):
             if not a and not r:
                 return self._send(400, {"ok": False, "msg": "空的凭证"})
             CRED.save(a or None, r or None)
-            print("[凭证] 已收到并保存")
+            # 不再打印：控制台只留凭证刷新日志
             return self._send(200, {
                 "ok": True,
                 "expireIn": int(max(0, CRED.expire_at - time.time())),
@@ -636,22 +634,27 @@ class QuietServer(ThreadingHTTPServer):
 
     浏览器刷新/关闭标签页时连接会被提前断开，socketserver 默认会把
     ConnectionAbortedError / ConnectionResetError 打成长 traceback，
-    看起来像崩了，其实完全正常。这里只在调试开关打开时才输出。
+    看起来像崩了，其实完全正常。控制台只留凭证刷新日志，一律静默。
     """
     daemon_threads = True
     allow_reuse_address = True
 
     def handle_error(self, request, client_address):
-        if not DEBUG_NET:
-            return
-        import traceback
-        print("[网络异常] %s" % (client_address,))
-        traceback.print_exc()
+        return
+
+
+def open_browser(url):
+    """延时打开默认浏览器。无桌面环境 / 没有浏览器时静默失败，
+    绝不能因为打不开浏览器就把服务带崩。"""
+    try:
+        import webbrowser
+        webbrowser.open(url)
+    except Exception:
+        pass
 
 
 def main():
     if not os.path.isdir(WEB_DIR):
-        print("缺少 web/ 目录")
         sys.exit(1)
     port = PORT
     if len(sys.argv) > 1:
@@ -659,19 +662,23 @@ def main():
             port = int(sys.argv[1])
         except ValueError:
             pass
-    srv = QuietServer(("127.0.0.1", port), Handler)
-    print("=" * 52)
-    print("  Kimi 发现页（本地自建）")
-    print("=" * 52)
-    print("  打开：http://127.0.0.1:%d" % port)
-    print("  凭证：%s" % ("已登录" if CRED.access else "未登录，需先去官网取"))
-    print("  停止：Ctrl+C")
-    print("  只监听本机，外网访问不到")
-    print("=" * 52)
+    try:
+        srv = QuietServer(("127.0.0.1", port), Handler)
+    except OSError:
+        # 端口被占用等：静默退出，控制台仍然只有凭证刷新日志
+        sys.exit(1)
+
+    # serve_forever 会阻塞，用定时器等它真正跑起来再开浏览器。
+    # 无桌面 / 只想后台跑时设 KIMI_NO_BROWSER=1 可关掉自动打开。
+    url = "http://127.0.0.1:%d/" % port
+    if os.environ.get("KIMI_NO_BROWSER") != "1":
+        t = threading.Timer(0.4, open_browser, args=(url,))
+        t.daemon = True
+        t.start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\n已停止")
+        pass
 
 
 if __name__ == "__main__":

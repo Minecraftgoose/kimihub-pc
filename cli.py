@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Kimi 社区 CLI —— 给 AI / 终端用
+Kimi发现页 CLI —— 给 AI / 终端用
 ================================
 
 不启动 HTTP 服务，直接复用 server.py 的凭证与转发。
@@ -966,7 +966,7 @@ def cmd_post(args):
 def build_parser():
     ap = argparse.ArgumentParser(
         prog="cli.py",
-        description="Kimi 社区 CLI（给 AI / 终端用）。所有子命令都支持 --json。",
+        description="Kimi发现页 CLI（给 AI / 终端用）。所有子命令都支持 --json。",
     )
     sub = ap.add_subparsers(dest="cmd")
 

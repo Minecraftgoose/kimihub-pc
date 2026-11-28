@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════
-   Kimi 社区（本地）· 样式
+   Kimi发现页 · 样式
    · 主题：data-theme="light" / "dark"
    · 图标：Font Awesome 6（全站统一）
    ══════════════════════════════════════════ */
@@ -119,9 +119,13 @@ body{
   display:flex;align-items:center;gap:14px;padding:0 16px;height:52px;
   transition:background-color .2s ease,border-color .2s ease;
 }
-.logo{font-weight:800;font-size:16px;white-space:nowrap}
-.logo a{color:inherit;text-decoration:none}
-.logo span{color:var(--pri)}
+.logo{font-weight:800;font-size:16px;white-space:nowrap;min-width:0}
+.logo a{color:inherit;text-decoration:none;display:flex;align-items:center;gap:8px;min-width:0}
+.brand-ico{
+  width:26px;height:26px;flex:none;display:block;object-fit:contain;
+  border-radius:7px;
+}
+.logo a>span,.logo a{overflow:hidden;text-overflow:ellipsis}
 #status{margin-left:auto;font-size:12px;color:var(--sub);white-space:nowrap}
 #status.ok{color:var(--green)}
 #status.bad{color:var(--red)}

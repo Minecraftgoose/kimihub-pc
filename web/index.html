@@ -4,9 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <meta name="theme-color" content="#ffffff">
-<title>Kimi 社区（本地）</title>
+<title>发现页 - Kimi</title>
+<!-- 站点图标：192×192 最清晰 / 经典 ICO 兜底 / 深浅色各一份随主题切换 -->
+<link rel="apple-touch-icon" sizes="192x192" href="https://www.kimi.com/pwa-192.png">
+<link rel="icon" id="siteIcon" type="image/x-icon"
+      href="https://www.kimi.com/favicon.ico"
+      data-icon-light="https://www.kimi.com/favicon-light.ico"
+      data-icon-dark="https://www.kimi.com/favicon-dark.ico">
 <script>
-/* 尽早定主题，避免白屏闪烁 */
+/* 尽早定主题，顺手把标签页图标切到对应深浅色，避免白屏闪烁 */
 (function () {
   try {
     var t = localStorage.getItem("theme");
@@ -15,17 +21,21 @@
         ? "dark" : "light";
     }
     document.documentElement.setAttribute("data-theme", t);
+    var f = document.getElementById("siteIcon");
+    if (f) f.href = f.getAttribute(t === "dark" ? "data-icon-dark" : "data-icon-light");
   } catch (e) {}
 })();
 </script>
 <link rel="stylesheet" href="vendor/softicons/softicons.min.css">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 
-<!-- 顶栏只留品牌与登录状态，导航已移到底部悬浮栏 -->
+<!-- 顶栏最左侧：站点图标 + 品牌名；主导航已移到底部悬浮栏 -->
 <header id="top">
-  <div class="logo"><a href="#/feed">Kimi <span>社区</span></a></div>
+  <div class="logo"><a href="#/feed"><img class="brand-ico"
+       src="https://www.kimi.com/pwa-192.png" alt="Kimi发现页"
+       referrerpolicy="no-referrer">Kimi发现页</a></div>
   <span id="status" title="登录状态">…</span>
 </header>
 
@@ -59,6 +69,6 @@
 
 <div id="toast"></div>
 
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

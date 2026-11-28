@@ -1,4 +1,4 @@
-/* Kimi 社区（本地净空版） — 完整功能 SPA
+/* Kimi发现页 — 完整功能 SPA
  *
  * 路由（hash）：
  *   #/feed              推荐信息流
@@ -186,11 +186,18 @@ function currentTheme() {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
-/** 应用主题：写 data-theme + localStorage + 按钮图标 */
+/** 标签页图标跟着站点主题走（浅/深各一份官方 ICO） */
+function syncSiteIcon(dark) {
+  const f = document.getElementById("siteIcon");
+  if (f) f.href = f.getAttribute(dark ? "data-icon-dark" : "data-icon-light");
+}
+
+/** 应用主题：写 data-theme + localStorage + 按钮图标 + 标签页图标 */
 function applyTheme(t) {
   const dark = t === "dark";
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
   try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (e) { /* 隐私模式 */ }
+  syncSiteIcon(dark);
 
   const b = document.getElementById("btnTheme");
   if (b) {
@@ -205,8 +212,25 @@ function applyTheme(t) {
   if (meta) meta.setAttribute("content", dark ? "#0f1115" : "#ffffff");
 }
 
+/** 顶栏图标：192 PNG 挂了就退回当前主题的 ICO，还挂就隐藏（不留破图） */
+function initBrandIcon() {
+  const img = document.querySelector(".brand-ico");
+  if (!img) return;
+  img.addEventListener("error", function () {
+    const f = document.getElementById("siteIcon");
+    const url = f && f.getAttribute(
+      currentTheme() === "dark" ? "data-icon-dark" : "data-icon-light");
+    if (this.dataset.fallback || !url) { this.style.display = "none"; return; }
+    this.dataset.fallback = "1";
+    this.src = url;
+  });
+  // 外链可能在本脚本执行前就已经失败，主动补一次
+  if (img.complete && img.naturalWidth === 0) img.dispatchEvent(new Event("error"));
+}
+
 /** 初始化主题：本地存储 > 系统偏好；未手动选过时跟随系统变化 */
 function initTheme() {
+  initBrandIcon();
   let saved = null;
   try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* 忽略 */ }
 
