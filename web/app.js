@@ -153,6 +153,64 @@ function listState(key) {
   return S.lists[key];
 }
 
+// ══════════════════════════════════════════
+//  滚动预取
+//  --------------------------------------------
+//  以前是「距底部 400px 才发请求」，网络往返的那段时间用户已经滚到底，
+//  就会卡一下才接上。现在距底部还有约 1.5 屏就提前发，并且一页加载完
+//  会自动复查：若仍处在预取区且还有游标，接着补下一页，直到内容足够长。
+//  信息流/关注/通知/搜索/用户主页/关注列表/详情页相似动态共用这一套。
+// ══════════════════════════════════════════
+const PREFETCH_VIEWS = new Set(["feed", "mine", "notify", "search", "user", "follows"]);
+const PREFETCH_MAX_RUNS = 4;   // 一次滚动链最多连补 4 页，防空页 / 短内容死循环
+let prefetchRuns = 0;
+let prefetchRaf = 0;
+
+function prefetchAhead() {
+  // 1.5 屏：足够覆盖一次网络往返，又不会一进页面就把整个列表拉完
+  return Math.max(800, Math.round(window.innerHeight * 1.5));
+}
+function pageBottom() {
+  return Math.max(document.body.offsetHeight,
+    document.documentElement.scrollHeight || 0);
+}
+/** 加载完成后排一次复查（不用等用户再滚动） */
+function schedulePrefetch() {
+  if (prefetchRaf) return;
+  prefetchRaf = requestAnimationFrame(() => {
+    prefetchRaf = 0;
+    maybePrefetch(true);
+  });
+}
+
+function maybePrefetch(fromAuto) {
+  const r = S.route;
+  if (!r) return;
+  const V = r.view;
+  if (V === "moment") { simMaybeMore(r.id, fromAuto); return; }
+  if (!PREFETCH_VIEWS.has(V)) return;
+
+  let key = r.key;
+  if (V === "search") key = searchKey(r.q || "");
+  else if (V === "user") key = "uMoments_" + r.id;
+  else if (V === "follows") key = followsKey(r.id);
+  const st = S.lists[key];
+  if (!st || st.loading || !st.token) return;
+  // 上一次补页返回 0 条：别再自动空转，用户主动滚动仍可重试
+  if (fromAuto && st.emptyAppend) return;
+
+  const remain = pageBottom() - (window.innerHeight + window.scrollY);
+  if (remain > prefetchAhead()) return;
+  if (fromAuto && prefetchRuns >= PREFETCH_MAX_RUNS) return;
+  if (fromAuto) prefetchRuns++;
+
+  if (V === "notify") viewNotifyAppend();
+  else if (V === "search") searchAppend(r.q || "");
+  else if (V === "user") viewUserAppend(r.id);
+  else if (V === "follows") viewFollowsMore(r.id);
+  else viewFeedAppend(V);
+}
+
 // 从任意形态的用户对象里挖 userId
 function myIdFrom(me) {
   if (!me || typeof me !== "object") return "";
@@ -1257,6 +1315,7 @@ async function loadPage(key, fetcher, renderer, opts = {}) {
     st.token = token || "";
     st.loaded = true;
     if (append) {
+      st.emptyAppend = !items.length;   // 空页就不再自动连补，避免空转
       st.items = st.items.concat(items);
       if (active()) {
         if (renderer === tileHtml) {
@@ -1274,11 +1333,18 @@ async function loadPage(key, fetcher, renderer, opts = {}) {
     }
   } catch (e) {
     st.loaded = true;
-    if (active()) {
+    if (append) {
+      // 提前预取失败时绝不能把整页列表冲成一句错误：保留已有内容，
+      // 游标还在，用户继续滚动会自动重试。
+      st.emptyAppend = true;
+      if (active()) toast("加载更多失败，继续滚动可重试");
+    } else if (active()) {
       box().innerHTML = `<div class="err">加载失败：${esc(e.message)}</div>`;
     }
   } finally {
     st.loading = false;
+    // 一页接上后立刻复查：仍在预取区就继续补，不用等用户再滚一下
+    schedulePrefetch();
   }
 }
 
@@ -2194,6 +2260,7 @@ async function simFetchPage(id, first) {
     st.page += 1;
     st.token = exhausted ? "" : next;
     st.done = exhausted;
+    st.emptyAppend = !fresh.length;
 
     // 渲染时按当前路由重取容器：切走了就只留缓存，返回时由 loadSimilar 重绘
     const live = simLiveBox(id);
@@ -2211,9 +2278,11 @@ async function simFetchPage(id, first) {
     }
   } catch (e) {
     st.error = (e && e.message) || "加载失败";
+    st.emptyAppend = true;
   } finally {
     st.loading = false;
     if (simLiveBox(id)) simSyncMore(st);
+    schedulePrefetch();
   }
 }
 
@@ -2225,6 +2294,7 @@ async function loadSimilar(id) {
   if (st.items.length || st.done) {
     simRenderAll(box, st);
     simSyncMore(st);
+    schedulePrefetch();
     return;
   }
   // 若同一 id 的请求仍在途，simFetchPage 会立即返回；
@@ -2232,13 +2302,18 @@ async function loadSimilar(id) {
   await simFetchPage(id, true);
 }
 
-/** 详情页滚到相似动态附近时自动续一页（和按钮共用 loading 锁） */
-function simMaybeMore(id) {
+/** 详情页「相似动态」预取：和列表共用整页剩余距离，
+ *  不再用相似区 rect.bottom（那个会随着已加载内容变多而越来越远，
+ *  导致后面几页反而要滚到底才触发）。和加载更多按钮共用 loading 锁。 */
+function simMaybeMore(id, fromAuto) {
   const st = simStates[id];
   const box = simLiveBox(id);
   if (!st || !box || st.loading || st.done || st.error || !st.token) return;
-  const rect = box.getBoundingClientRect();
-  if (rect.bottom > window.innerHeight + 500) return;   // 还没滚到这一区
+  if (fromAuto && st.emptyAppend) return;
+  const remain = pageBottom() - (window.innerHeight + window.scrollY);
+  if (remain > prefetchAhead()) return;
+  if (fromAuto && prefetchRuns >= PREFETCH_MAX_RUNS) return;
+  if (fromAuto) prefetchRuns++;
   simFetchPage(id, false);
 }
 
@@ -3188,9 +3263,11 @@ async function router() {
     }
     if (r.view === "search") { await viewSearch(); restoreScroll(scrollKeyOf(r)); return; }
     if (r.view === "notify") {
+      clearNotifFlash();                  // 进来看了就算已读，停掉 tab 闪动
       const st = listState("notify");
       if (st.loaded) renderItems(st.items, notifHtml, "还没有通知");
       else await viewNotify();
+      renderNotifBar();
       restoreScroll(scrollKeyOf(r));
       return;
     }
@@ -3221,30 +3298,16 @@ async function router() {
 }
 
 // 滚动到底续加载
+// 滚动本身只做 rAF 节流 + 重置连续预取计数；真正的判断全在 maybePrefetch。
+// 用 passive 监听，避免浏览器为了等我们的回调拖慢滚动。
 window.addEventListener("scroll", () => {
-  if (!S.route) return;
-  const r = S.route;
-  const V = r.view;
-  // 详情页不走下面那套列表续加载，单独管「相似动态」的分页
-  if (V === "moment") { simMaybeMore(r.id); return; }
-  if (V !== "feed" && V !== "mine" && V !== "notify"
-      && V !== "search" && V !== "user" && V !== "follows") return;
-
-  let key = r.key;
-  if (V === "search") key = searchKey((S.route && S.route.q) || "");
-  else if (V === "user") key = "uMoments_" + r.id;
-  else if (V === "follows") key = followsKey(r.id);
-
-  const st = S.lists[key];
-  if (!st || st.loading || !st.token) return;
-  if (window.innerHeight + window.scrollY < document.body.offsetHeight - 400) return;
-
-  if (V === "notify") viewNotifyAppend();
-  else if (V === "search") searchAppend((S.route && S.route.q) || "");
-  else if (V === "user") viewUserAppend(r.id);
-  else if (V === "follows") viewFollowsMore(r.id);
-  else viewFeedAppend(V);
-});
+  prefetchRuns = 0;   // 用户主动滚动 → 允许再来一轮连续补页
+  if (prefetchRaf) return;
+  prefetchRaf = requestAnimationFrame(() => {
+    prefetchRaf = 0;
+    maybePrefetch(false);
+  });
+}, { passive: true });
 
 // 搜索结果滚动续加载
 async function searchAppend(q) {
@@ -3269,6 +3332,193 @@ async function searchAppend(q) {
     items.forEach(x => { if (x.id) S.cache[x.id] = x; });
     return { items, token: d[NPT] || "" };
   }, searchRenderer(), { append: true, container: "#resultBox" });
+}
+
+// ══════════════════════════════════════════
+//  通知后台轮询（每 30 秒静默刷新）
+//  --------------------------------------------
+//  只请求 ListNotification 首页拿最新 id，不碰 S.lists.notify、不重绘 #view，
+//  所以不会打断用户正在看的列表、滚动位置或滚动分页游标。
+//  有新通知 → 底部「通知」tab 闪动 + 红点；浏览器权限允许时再发系统通知。
+//  基线存 localStorage，刷新页面不会把历史通知重新推一遍。
+// ══════════════════════════════════════════
+const NOTIF_POLL_MS = 30 * 1000;
+const NOTIF_BASELINE_KEY = "kimi_notif_baseline";
+const NOTIF_PERM_ASKED_KEY = "kimi_notif_perm_asked";
+const NOTIF_DESKTOP_TAG = "kimi-new-notification";
+let notifPollBusy = false;
+let notifBaselineReady = false;
+let notifLastPollAt = 0;
+
+/** 与 viewNotify 里 MarkRead 的口径一致：id 是数字串，先比长度再比字典序 */
+function notifIdMax(a, b) {
+  const A = String(a || ""), B = String(b || "");
+  if (!A) return B;
+  if (!B) return A;
+  if (A.length !== B.length) return A.length > B.length ? A : B;
+  return A > B ? A : B;
+}
+function notifIdGt(a, b) {
+  const A = String(a || ""), B = String(b || "");
+  if (!A || !B) return !!A;          // 没有基线时任何 id 都算新
+  if (A === B) return false;         // 相等绝不能算「更新」，否则会重复推送
+  return notifIdMax(A, B) === A;
+}
+function readNotifBaseline() {
+  try { return localStorage.getItem(NOTIF_BASELINE_KEY) || ""; } catch (e) { return ""; }
+}
+function writeNotifBaseline(id) {
+  try { localStorage.setItem(NOTIF_BASELINE_KEY, String(id || "")); } catch (e) { /* 隐私模式 */ }
+}
+
+function notifTabEl() {
+  return document.querySelector('#tabbar .tab[data-tab="notify"]');
+}
+/** 闪动状态只在 tab 上加/去 class，不动页面内容 */
+function setNotifFlash(on) {
+  const t = notifTabEl();
+  if (!t) return;
+  t.classList.toggle("notify-new", !!on);
+  t.title = on ? "有新通知，点击查看" : "通知";
+}
+function clearNotifFlash() {
+  setNotifFlash(false);
+  S.notifNew = 0;
+}
+
+function desktopPerm() {
+  if (!("Notification" in window)) return "unsupported";
+  try { return window.Notification.permission; } catch (e) { return "unsupported"; }
+}
+
+function notifSummary(items) {
+  if (!items.length) return "";
+  const first = items[0];
+  const who = first.userName || (first.shortId ? "用户 " + first.shortId : "有人");
+  if (items.length === 1) {
+    const act = notifAction(first.type);
+    const extra = tileCut(first.theirComment || first.myComment
+      || first.momentTitle || first.momentExcerpt, 60);
+    return extra ? `${who} ${act}：${extra}` : `${who} ${act}`;
+  }
+  return `${who} 等 ${items.length} 条新通知`;
+}
+
+/** 一批只发一条系统通知，tag 相同会替换旧的那条，不堆叠 */
+function sendDesktopNotification(items) {
+  if (desktopPerm() !== "granted" || !items.length) return;
+  try {
+    const n = new window.Notification("Kimi发现页 · 新通知", {
+      body: notifSummary(items),
+      tag: NOTIF_DESKTOP_TAG,
+      icon: "https://www.kimi.com/pwa-192.png",
+    });
+    n.onclick = () => {
+      try { window.focus(); } catch (e) { /* 忽略 */ }
+      clearNotifFlash();
+      location.hash = "#/notify";
+      try { n.close(); } catch (e) { /* 忽略 */ }
+    };
+  } catch (e) { /* 某些平台会拒绝构造：忽略即可，tab 闪动仍在 */ }
+}
+
+async function pollNotifications() {
+  if (notifPollBusy) return;
+  notifPollBusy = true;
+  try {
+    const d = await read("moment.v1.NotificationService/ListNotification", { limit: 30 });
+    const idx = buildNotifIndex(d);
+    const items = (d.notifications || [])
+      .map(n => parseNotification(n, idx))
+      .filter(n => n.id);
+    notifLastPollAt = Date.now();
+
+    const newest = items.reduce((m, n) => notifIdMax(m, n.id), "");
+    const base = readNotifBaseline();
+
+    // 第一次运行且本地没有基线：只建立基线，不把历史通知当成新的推一遍
+    if (!notifBaselineReady && !base) {
+      if (newest) writeNotifBaseline(newest);
+      notifBaselineReady = true;
+      return;
+    }
+    notifBaselineReady = true;
+    const fresh = items.filter(n => notifIdGt(n.id, base));
+    if (newest) writeNotifBaseline(newest);
+    if (!fresh.length) return;
+
+    S.notifNew = (S.notifNew || 0) + fresh.length;
+    setNotifFlash(true);
+    sendDesktopNotification(fresh);
+  } catch (e) {
+    // 静默：网络 / 凭证异常都不打扰用户，下次轮询自动重试
+  } finally {
+    notifPollBusy = false;
+  }
+}
+
+/** 浏览器要求权限必须在用户手势里申请：首次点「通知」tab 时问一次 */
+async function requestNotifPermission() {
+  const cur = desktopPerm();
+  if (cur === "unsupported" || cur === "granted") return;
+  try {
+    const r = window.Notification.requestPermission();
+    if (r && typeof r.then === "function") await r;
+  } catch (e) { /* 忽略 */ }
+  try { localStorage.setItem(NOTIF_PERM_ASKED_KEY, "1"); } catch (e2) { /* 忽略 */ }
+  renderNotifBar();
+  setTimeout(renderNotifBar, 600);   // 兼容老式 callback 版
+}
+function maybeAskNotifPermission() {
+  if (desktopPerm() !== "default") return;
+  let asked = false;
+  try { asked = localStorage.getItem(NOTIF_PERM_ASKED_KEY) === "1"; } catch (e) { /* 忽略 */ }
+  if (asked) return;
+  requestNotifPermission();
+}
+
+/** 通知页顶部的权限状态条（只在通知页插入，不依赖 loadPage） */
+function renderNotifBar() {
+  // 授权是异步的，别把状态条插到已经切走的页面上
+  if (!S.route || S.route.view !== "notify") return;
+  const view = $("#view");
+  if (!view) return;
+  const old = document.getElementById("notifPermBar");
+  if (old) old.remove();
+  const perm = desktopPerm();
+  if (perm === "unsupported") return;
+  let text = "", btn = "";
+  if (perm === "default") {
+    text = "开启桌面通知后，有新消息会用系统通知提醒";
+    btn = `<button class="nperm-btn" id="notifPermBtn">开启桌面通知</button>`;
+  } else if (perm === "granted") {
+    text = "桌面通知已开启 · 每 30 秒自动检查新通知";
+  } else {
+    text = "浏览器已拦截桌面通知，可在站点设置里改成「允许」";
+  }
+  const el = document.createElement("div");
+  el.id = "notifPermBar";
+  el.className = "nperm-bar";
+  el.innerHTML = `<i class="si si-bell nperm-ic"></i>`
+    + `<span class="nperm-t">${esc(text)}</span>${btn}`;
+  view.insertAdjacentElement("afterbegin", el);
+  const b = document.getElementById("notifPermBtn");
+  if (b) b.onclick = () => requestNotifPermission();
+}
+
+function startNotifPolling() {
+  // 立即跑一次：无基线则建基线，有基线则把离开期间积累的新通知提示出来
+  pollNotifications();
+  setInterval(pollNotifications, NOTIF_POLL_MS);
+  // 后台标签页的 setInterval 会被浏览器节流到 ≥1 分钟，切回来立刻补一次
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() - notifLastPollAt > 5000) pollNotifications();
+  });
+  const t = notifTabEl();
+  if (t) t.addEventListener("click", () => {
+    clearNotifFlash();
+    maybeAskNotifPermission();
+  });
 }
 
 // 通知滚动续加载（idLt 游标）
@@ -3353,4 +3603,5 @@ async function checkGate() {
   try { S.me = await read("moment.v1.UserService/GetMe", { view: E.VIEW_FULL }); } catch (e) { /* 忽略 */ }
   await refreshBlock();
   await router();
+  startNotifPolling();   // 30 秒静默检查新通知（只影响 tab 与系统通知）
 })();

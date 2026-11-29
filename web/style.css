@@ -149,6 +149,43 @@ body{
 #tabbar .tab:hover:not(.on){background:var(--panel);color:var(--pri)}
 #tabbar .tab.on{background:var(--pri-bg);color:var(--pri);font-weight:700}
 
+/* 有新通知：铃铛摇摆 + 右上角红点。红点是静态的，
+   减少动效偏好下动画被全局关掉也仍然看得见。 */
+#tabbar .tab{position:relative}
+#tabbar .tab.notify-new i{
+  color:var(--red);animation:notif-bell .9s ease-in-out infinite;
+  transform-origin:50% 10%;
+}
+#tabbar .tab.notify-new::after{
+  content:"";position:absolute;top:5px;right:11px;
+  width:8px;height:8px;border-radius:50%;background:var(--red);
+  box-shadow:0 0 0 2px var(--card);
+}
+@keyframes notif-bell{
+  0%,100%{transform:rotate(0)}
+  15%{transform:rotate(16deg)}
+  30%{transform:rotate(-13deg)}
+  45%{transform:rotate(9deg)}
+  60%{transform:rotate(-6deg)}
+  75%{transform:rotate(3deg)}
+}
+
+/* 通知页顶部的桌面通知权限状态条 */
+.nperm-bar{
+  display:flex;align-items:center;gap:9px;flex-wrap:wrap;
+  margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);color:var(--sub);
+  font-size:12.5px;line-height:1.5;
+}
+.nperm-ic{font-size:15px;color:var(--txt-2)}
+.nperm-t{flex:1;min-width:130px}
+.nperm-btn{
+  padding:5px 13px;border-radius:999px;border:1px solid var(--line);
+  background:var(--card);color:var(--txt);font:inherit;font-size:12px;
+  cursor:pointer;white-space:nowrap;transition:border-color .15s;
+}
+.nperm-btn:hover{border-color:var(--txt)}
+
 /* ── 右下角悬浮球：发新帖（上）/ 深浅色（下） ── */
 #fabs{
   position:fixed;z-index:61;right:16px;bottom:18px;
